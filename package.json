@@ -1,0 +1,15 @@
+{
+  "name": "racco-3d-engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build"
+  },
+  "dependencies": { "three": "0.181.2" },
+  "devDependencies": { "vite": "6.4.3" }
+}
