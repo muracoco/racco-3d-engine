@@ -9,3 +9,4 @@ Third-party copyright and permission notices are retained. Nothing in the projec
 - meshoptimizer decoder 1.3.0 (MIT), Copyright (c) 2016-2026 Arseny Kapoulkine. MIT terms in `vendor/meshoptimizer-LICENSE.md`.
 - Basis Universal (Apache-2.0), distributed with Three.js 0.181.2. The unchanged transcoder files and license are in `public/basis/`. Source: https://github.com/BinomialLLC/basis_universal
 - three-mesh-bvh (MIT): see `licenses/three-mesh-bvh-LICENSE.txt`. Source: https://github.com/gkjohnson/three-mesh-bvh
+- JoltPhysics.js 1.1.2 (MIT), see `licenses/jolt-physics-LICENSE.txt`. Source: https://github.com/jrouwe/JoltPhysics.js

@@ -93,3 +93,33 @@ Use `loader.loadKTX2(url)` for standalone textures or pass `loader.parse`
 to `createMeshLibrary` for self-contained geometry templates before disposal.
 Attach one BVH per static geometry. Dispose it before modifying the geometry.
 The caller owns the loaded geometry, materials and textures.
+
+## Optional Jolt physics
+
+Open `/?demo=physics` and use **Drop again** to replace the moving bodies.
+The official single-thread Jolt module and local Wasm load on first use.
+The simulation is independent of `core.wasm`.
+
+```js
+import { createJoltWorld } from "./src/physics/jolt.js";
+import { createFixedStepClock } from "./src/timing.js";
+
+const world = await createJoltWorld();
+const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
+world.add(floor, { size: [12, .4, 12], fixed: true });
+const ball = world.add(sphere, { radius: .46 });
+world.add(box, { size: [1, 1, 1] });
+
+function update(elapsedSeconds) {
+  clock.advance(elapsedSeconds, world.step);
+  world.sync();
+  return world.raycast({ x: 0, y: 10, z: 0 }, { x: 0, y: -12, z: 0 });
+}
+```
+
+Use world-space mesh transforms and full box dimensions. The second ray
+argument is the displacement to the endpoint. A hit returns the nearest
+`{ handle, fraction }` or null on a miss. Reset the clock and frame timestamp
+on visibility changes. Call `ball.dispose()` to remove one body and
+`world.dispose()` to release the remaining simulation. The caller owns the
+Three.js meshes and materials.

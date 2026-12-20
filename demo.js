@@ -9,6 +9,7 @@ const initial = document.querySelector("canvas");
 const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2";
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
+const physics = new URLSearchParams(location.search).get("demo") === "physics";
 const fps = document.querySelector("#fps");
 let simulation, frames = 0, since;
 const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
@@ -111,6 +112,20 @@ async function start() {
       links[1].href = "?demo=terrain";
       links[3].href = "./";
       links[3].textContent = "Cube demo";
+    } else if (physics) {
+      document.title = document.querySelector("h1").textContent = "Jolt drop test";
+      document.querySelector("p").textContent = "12 rigid bodies · Fixed step 1/120 s · Jolt Physics";
+      initial.setAttribute("aria-label", "Orange boxes and turquoise balls falling onto a grid");
+      const links = document.querySelectorAll("nav a");
+      links[0].href = "?demo=physics&renderer=webgl2";
+      links[1].href = "?demo=physics";
+      links[4].href = "./";
+      links[4].textContent = "Cube demo";
+      simulation = await (await import("./physics.js")).createPhysics(scene, camera, draw);
+      document.addEventListener("visibilitychange", () => {
+        clock.reset();
+        last = undefined;
+      });
     } else {
       simulation = createCube();
     }
