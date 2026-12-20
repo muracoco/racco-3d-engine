@@ -20,6 +20,36 @@ npm test       # module imports, clock, renderer selection and real WASM grid
 npm run build  # static demo in dist/
 ```
 
+## Orbital currents
+
+Choose **10,000 instances** in the starter or open `/?demo=orbits`.
+The optional demo loads `wasm/core.wasm` and shows FPS for three moving batches.
+Add `&renderer=webgl2` to force WebGL2. The original grid remains independent.
+
+Core ABI 1 reserves 3 MiB with no growth. One instance holds up to 64 batches
+and 16,384 total slots. Call `create_batch(capacity)` once per batch (-1 on
+failure). Use `spawn(batchId, x, y, z, vx, vy, vz, angularY)` with units per
+second and orbital radians per second around the Y axis. Keep the returned
+opaque ID (0 on failure) for `destroy(id)`. Draw indices can change on removal.
+Batch reservations last until the Wasm instance is discarded.
+
+Bind each batch with `bindInstanceBatch(core, batchId, geometry, material)`.
+Run `world_step(dt)` on fixed ticks, then `world_prepare_render()` once per
+frame and `sync()` on each binding before rendering. The latest translation
+matrices are read directly from Wasm memory. GPU uploads still occur.
+Frustum culling is disabled for these meshes.
+
+Call `query_nearby(x, z, radius, limit)` for the number of live points inside
+an inclusive XZ circle across all batches. The grid rebuilds on the first
+query after a step, spawn or removal. Read the first returned count entries of
+`new Uint32Array(core.memory.buffer, core.neighbor_ids(), 16384)` as generation
+IDs before the next query or world change. Results stop at the smaller of
+the unsigned limit and 16,384, in grid order.
+
+The binary is included. To rebuild it, install Clang and wasm-ld (tested with
+LLVM 19) on PATH and run `node native/build-core.mjs`. Set CXX to select a
+versioned compiler such as `clang++-19`.
+
 ## Reuse the parts you need
 
 - `src/timing.js`: fixed-step updates and frame-time sampling.

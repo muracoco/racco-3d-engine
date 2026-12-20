@@ -11,12 +11,15 @@ main{width:min(46rem,calc(100% - 2rem));padding:1rem;box-sizing:border-box}
 h1{margin-bottom:.4rem} p{line-height:1.5} canvas{width:100%;display:block;aspect-ratio:16/9;border-radius:.8rem;background:#10283b}
 button,a{color:#d9f8ff} button{padding:.55rem .85rem;background:#14344b;border:1px solid #6190ab;border-radius:.45rem;font:inherit}
 nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap} :focus-visible{outline:2px solid #f7af61}
+#legend{display:flex;gap:1rem;align-items:center;font-variant-numeric:tabular-nums}
+#fps{margin-left:auto;font-weight:700}
 </style>
 </head>
 <body>
 <main><h1>Racco 3D Engine</h1><p>A standalone Three.js starter with fixed-step updates and a WebGL2 fallback.</p>
+<div id="legend"><output id="fps" aria-live="off"></output></div>
 <canvas aria-label="Rotating orange cube over a grid"></canvas>
 <p id="status" aria-live="polite">Starting the renderer…</p>
-<nav aria-label="Demo controls"><button id="pause" disabled>Pause</button><a href="?renderer=webgl2">Force WebGL2</a><a href="./">Auto renderer</a></nav>
+<nav aria-label="Demo controls"><button id="pause" disabled>Pause</button><a href="?renderer=webgl2">Force WebGL2</a><a href="./">Auto renderer</a><a id="switch" href="?demo=orbits">10,000 instances →</a></nav>
 </main><script type="module" src="/demo.js"></script>
 </body></html>
