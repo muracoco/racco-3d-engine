@@ -113,3 +113,64 @@ export function visibleIndexRange(sections, count, frustum, world, box, out) {
   out.start = first === 0 ? 0 : sections[first - 1].end;
   out.count = sections[last].end - out.start;
 }
+
+// Call after renderer selection. The loaded scene and textures belong to the caller.
+export async function createAssetLoader(renderer, { basisPath = "./basis/" } = {}) {
+  const [{ GLTFLoader }, { KTX2Loader }, { MeshoptDecoder }] = await Promise.all([
+    import("three/addons/loaders/GLTFLoader.js"),
+    import("three/addons/loaders/KTX2Loader.js"),
+    import("meshoptimizer/decoder")
+  ]);
+  if (renderer.isWebGPURenderer) await renderer.init();
+  const { DataTexture, RGBAFormat } = await import("three");
+  class TextureLoader extends KTX2Loader {
+    parse(buffer, onLoad, onError) {
+      return super.parse(buffer, texture => {
+        // r181 wraps the Basis RGBA fallback in CompressedTexture. WebGPU
+        // needs the data upload path for these uncompressed 2D mip levels.
+        if (renderer.isWebGPURenderer && texture.isCompressedTexture &&
+            texture.format === RGBAFormat && !texture.isCubeTexture && !texture.isCompressedArrayTexture) {
+          const { data, width, height } = texture.mipmaps[0];
+          const result = new DataTexture(data, width, height, texture.format, texture.type);
+          result.mipmaps = texture.mipmaps;
+          result.colorSpace = texture.colorSpace;
+          result.premultiplyAlpha = texture.premultiplyAlpha;
+          result.minFilter = texture.minFilter;
+          result.magFilter = texture.magFilter;
+          result.needsUpdate = true;
+          return onLoad(result);
+        }
+        return onLoad(texture);
+      }, onError);
+    }
+  }
+  const textures = new TextureLoader().setTranscoderPath(basisPath).detectSupport(renderer);
+  const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setKTX2Loader(textures);
+  let disposed = false, pending = 0;
+
+  function release() {
+    // r181 increments its active loader count only when the transcoder starts.
+    if (textures.transcoderPending) textures.dispose();
+  }
+
+  async function load(task) {
+    if (disposed) throw Error("Asset loader disposed");
+    pending++;
+    try {
+      return await task();
+    } finally {
+      if (--pending === 0 && disposed) release();
+    }
+  }
+
+  return {
+    loadGLTF: url => load(() => gltf.loadAsync(url)),
+    loadKTX2: url => load(() => textures.loadAsync(url)),
+    parse: (bytes, path = "") => load(async () => (await gltf.parseAsync(bytes, path)).scene),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (!pending) release();
+    }
+  };
+}

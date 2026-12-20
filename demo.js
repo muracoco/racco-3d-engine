@@ -8,6 +8,7 @@ const pause = document.querySelector("#pause");
 const initial = document.querySelector("canvas");
 const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2";
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
+const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const fps = document.querySelector("#fps");
 let simulation, frames = 0, since;
 const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
@@ -101,6 +102,15 @@ async function start() {
       links[2].href = "./";
       links[2].textContent = "Cube demo";
       simulation = await (await import("./orbits.js")).createOrbits(scene, camera);
+    } else if (terrain) {
+      document.title = document.querySelector("h1").textContent = "Terrain probe";
+      document.querySelector("p").textContent = "Meshopt geometry · KTX2 texture · BVH raycast";
+      initial.setAttribute("aria-label", "A golden probe tracing the height of a rolling teal landscape");
+      const links = document.querySelectorAll("nav a");
+      links[0].href = "?demo=terrain&renderer=webgl2";
+      links[1].href = "?demo=terrain";
+      links[3].href = "./";
+      links[3].textContent = "Cube demo";
     } else {
       simulation = createCube();
     }
@@ -112,6 +122,9 @@ async function start() {
       }
     });
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
+    if (terrain) {
+      simulation = await (await import("./terrain.js")).createTerrain(scene, camera, renderer);
+    }
     pause.disabled=false;
     pause.onclick=()=>setPause(!paused);
     addEventListener("resize",resize);

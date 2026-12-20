@@ -67,3 +67,29 @@ versioned compiler such as `clang++-19`.
 Three.js is pinned to 0.181.2. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md) for reused code and attributions. Original project code is [MIT licensed](LICENSE).
+
+## Compressed terrain and static raycasts
+
+Open `/?demo=terrain` to trace the height of a generated meshopt-compressed
+GLB with an embedded KTX2 grid texture. Vite serves and copies the Basis
+transcoder from `public/basis/`. Keep that directory beside the deployed
+index page or pass a local `basisPath` ending in a slash.
+
+```js
+import { createAssetLoader } from "./src/mesh-library.js";
+import { attachStaticBVH } from "./src/bvh.js";
+
+const loader = await createAssetLoader(renderer);
+const gltf = await loader.loadGLTF(url).finally(() => loader.dispose());
+const mesh = gltf.scene.getObjectByName("Terrain");
+gltf.scene.updateMatrixWorld(true);
+const bvh = await attachStaticBVH(mesh);
+raycaster.firstHitOnly = true;
+const [hit] = raycaster.intersectObject(mesh, false);
+bvh.dispose();
+```
+
+Use `loader.loadKTX2(url)` for standalone textures or pass `loader.parse`
+to `createMeshLibrary` for self-contained geometry templates before disposal.
+Attach one BVH per static geometry. Dispose it before modifying the geometry.
+The caller owns the loaded geometry, materials and textures.
