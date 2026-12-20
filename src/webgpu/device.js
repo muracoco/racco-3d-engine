@@ -25,24 +25,50 @@ export function nameInstanceMatrices(backend) {
 // every RenderObject. Disposing a geometry only clears its attribute cache,
 // so a retired caster can keep its entire former scene alive. Release just
 // that draw, leaving other casters and the light's pipelines in use.
-export function bindShadowDrawLifetime(objects) {
+// A host can also supply an owner for short-lived objects that borrow
+// both geometry and material. Their colour and auxiliary draws end together.
+export function bindShadowDrawLifetime(objects, drawOwner) {
   const create = objects?.createRenderObject;
   if (typeof create !== "function") return;
   const live = new Set();
+  // r181 RenderObject.setGeometry resets the attributes but leaves the
+  // listener on the original geometry. dispose() only detaches it from
+  // the current one. Move it on swaps, including multi-camera draws.
+  let setGeometry;
+  function changeGeometry(geometry) {
+    const old = this.geometry;
+    setGeometry.call(this, geometry);
+    if (old === this.geometry) return;
+    old.removeEventListener("dispose", this.onGeometryDispose);
+    this.geometry.addEventListener("dispose", this.onGeometryDispose);
+  }
   objects.createRenderObject = function (...args) {
     const draw = create.apply(this, args);
-    if (!draw.material.isShadowPassMaterial) return draw;
-    // Multiple instanced meshes can use one geometry and retire separately.
-    const owner = draw.object.isInstancedMesh ? draw.object : draw.geometry;
+    if (draw.onGeometryDispose && draw.setGeometry) {
+      setGeometry ??= draw.setGeometry;
+      draw.setGeometry = changeGeometry;
+    }
+    let owner = drawOwner?.(draw.object);
+    if (!owner) {
+      if (!draw.material.isShadowPassMaterial) return draw;
+      // Multiple instanced meshes can use one geometry and retire separately.
+      if (draw.object.isInstancedMesh) owner = draw.object;
+    }
     const release = () => draw.dispose();
+    if (!owner && draw.onGeometryDispose) {
+      // A shadow-only geometry retirement replaces the invalidation callback.
+      // It must follow the current geometry as well.
+      draw.geometry.removeEventListener("dispose", draw.onGeometryDispose);
+      draw.onGeometryDispose = release;
+    }
     const dispose = draw.onDispose;
     live.add(draw);
     draw.onDispose = function () {
       if (!live.delete(draw)) return;
-      owner.removeEventListener("dispose", release);
+      (owner ?? draw.geometry).removeEventListener("dispose", release);
       dispose.call(this);
     };
-    owner.addEventListener("dispose", release);
+    (owner ?? draw.geometry).addEventListener("dispose", release);
     return draw;
   };
   // A replacement renderer can keep using the same meshes. Release their
@@ -53,10 +79,78 @@ export function bindShadowDrawLifetime(objects) {
   };
 }
 
+// r181's geometry disposer closes over the first RenderObject. Shared
+// geometry (notably the global sprite quad) would retain its first scene
+// owner for the life of the renderer. The disposer only needs the buffers.
+function bindGeometryLifetime(geometries) {
+  const init = geometries?.initGeometry;
+  if (typeof init !== "function") return;
+  geometries.initGeometry = function (draw) {
+    const attributes = draw.getAttributes();
+    return init.call(this, { geometry: draw.geometry, getAttributes: () => attributes });
+  };
+}
+
+// In r181 a sampler subscribes to its texture, but deleting a render binding
+// only evicts the bind group. Its texture setter detaches that listener.
+// Per-draw clones and the shader's template have different lifetimes.
+function bindDrawBindings(bindings) {
+  const remove = bindings?.deleteForRender;
+  if (typeof remove !== "function") return;
+  function detach(groups) {
+    for (const group of groups) {
+      // Shared groups (e.g. per-frame state) are borrowed by other shaders.
+      if (group.bindings[0]?.groupNode?.shared) continue;
+      for (const binding of group.bindings) if (binding.isSampler) binding.texture = null;
+    }
+  }
+  bindings.deleteForRender = function (draw) {
+    const result = remove.call(this, draw);
+    detach(draw.getBindings());
+    // RenderObjects calls Nodes.delete immediately after this hook. It
+    // drops the template when this last reference count reaches zero.
+    const state = draw.getNodeBuilderState();
+    if (state.usedTimes === 1) detach(state.bindings);
+    // The global MaterialReferenceNode cache remembers the last surface.
+    // Its shader may point back to the environment's PMREM generator.
+    for (const node of state.updateNodes) {
+      if (node.isMaterialReferenceNode && node.reference === draw.material) node.reference = null;
+    }
+    return result;
+  };
+}
+
+// Three r181's physical lighting node owns a module-wide DFG DataTexture.
+// Its upload holds a dispose listener for *each* renderer. Track data uploads
+// at allocation time, then retire just this device's binding. Other views can
+// still use the same table. Ordinary image and target ownership is unchanged.
+function bindDataTextureLifetime({ backend, _textures: textures }) {
+  const { createTexture, destroyTexture } = backend;
+  if (!textures || !createTexture || !destroyTexture) return;
+  const uploaded = new Set();
+  backend.createTexture = function (texture, ...args) {
+    const result = createTexture.call(this, texture, ...args);
+    if (texture.isDataTexture) uploaded.add(texture);
+    return result;
+  };
+  backend.destroyTexture = function (texture, ...args) {
+    uploaded.delete(texture);
+    return destroyTexture.call(this, texture, ...args);
+  };
+  return () => {
+    backend.createTexture = createTexture;
+    backend.destroyTexture = destroyTexture;
+    for (const texture of uploaded) {
+      if (textures.has(texture)) textures.get(texture).onDispose?.();
+    }
+    uploaded.clear();
+  };
+}
+
 // Three r181 device ownership and readback. No scene, material or quality
 // policy lives here. The host provides its Three namespace and its hooks.
 export async function createWebGPURenderer(three, canvas, adapter, {
-  descriptor = {}, install, onFailure, isFatal
+  descriptor = {}, install, onFailure, isFatal, drawOwner
 } = {}) {
   const { WebGPURenderer, PMREMGenerator, getConsoleFunction, setConsoleFunction } = three;
   const device = await adapter.requestDevice(descriptor);
@@ -69,9 +163,14 @@ export async function createWebGPURenderer(three, canvas, adapter, {
   }
   let disposed = false;
   const state = renderer.racco = { PMREMGenerator, lost: false, frame: null };
-  let releaseShadowDraws;
+  let releaseDraws, releaseDataTextures;
   function releaseResources() {
-    try { releaseShadowDraws?.(); } finally { state.dispose?.(); }
+    // Shared TSL nodes remember the last draw. Never detach another view.
+    const exposure = three.TSL?.toneMappingExposure;
+    if (exposure?.reference === renderer) exposure.reference = null;
+    try {
+      try { releaseDraws?.(); } finally { state.dispose?.(); }
+    } finally { releaseDataTextures?.(); }
   }
   const fail = reason => {
     if (state.lost) return;
@@ -83,7 +182,10 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     await renderer.init();
     if (!renderer.backend.isWebGPUBackend || renderer.backend.device !== device) throw new Error("not native WebGPU");
     nameInstanceMatrices(renderer.backend);
-    releaseShadowDraws = bindShadowDrawLifetime(renderer._objects);
+    bindDrawBindings(renderer._bindings);
+    bindGeometryLifetime(renderer._geometries);
+    releaseDataTextures = bindDataTextureLifetime(renderer);
+    releaseDraws = bindShadowDrawLifetime(renderer._objects, drawOwner);
     renderer.capabilities = { getMaxAnisotropy: () => 16, maxTextureSize: device.limits.maxTextureDimension2D };
     // Offscreen shots, paused redraws and the test harness can render
     // multiple distinct scene frames within one animation callback.
@@ -93,6 +195,24 @@ export async function createWebGPURenderer(three, canvas, adapter, {
       const frame = renderer._nodes.nodeFrame;
       if (frame.frameId === lastFrame) frame.update();
       lastFrame = frame.frameId;
+    };
+    // A camera can outlive its last pass. For example, an empty view
+    // stops updating shadows while the light remains available for reuse.
+    state.clearRenderList = (scene, camera) => {
+      renderer._renderLists.get(scene, camera).begin().finish();
+    };
+    // A light is reused across renderers. r181 caches its ShadowNode by
+    // light alone. Disposing just shadow.map leaves the next WebGPU device
+    // rendering into that cached target without attaching it to the light.
+    state.shadowOwner = light => {
+      const node = three.TSL.lights([light]).getLightNodes({ renderer })[0]?.shadowNode;
+      if (node?.shadowMap !== light.shadow.map) return light.shadow.map;
+      return { dispose() {
+        node.dispose();
+        // r181 normally drops the graph (and its old depth texture) on
+        // the next setup. The light may now stay on WebGL indefinitely.
+        node._node = null;
+      } };
     };
     // Resize BEFORE a render pass starts. r181 resizes a shadow lazily in
     // updateBefore(), after the first receiving object may have cached the

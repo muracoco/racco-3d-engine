@@ -8,7 +8,8 @@ export function createReflection(THREE, renderer, texture) {
 
   const generator = new (renderer.racco?.PMREMGenerator ?? THREE.PMREMGenerator)(renderer);
   try {
-    if (!renderer.racco) generator.compileEquirectangularShader();
+    // r181's explicit precompile uses the screen output space. The very
+    // next call renders to a linear target and needs a different program.
     return generator.fromEquirectangular(environmentSource);
   } finally {
     generator.dispose();

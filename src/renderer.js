@@ -1,3 +1,5 @@
+import { visibleTimeout } from "./lifecycle.js";
+
 // Attach a new canvas only after the requested backend AND the caller's
 // optional resources have been verified. The original may still acquire GL.
 export async function selectRenderer(canvas, {
@@ -5,7 +7,7 @@ export async function selectRenderer(canvas, {
   gpu, adapterOptions, timeoutMs = 15000, allowSoftware = false
 }) {
   if (!createWebGPU) return createWebGL(canvas, disabledReason);
-  let candidate, next, timer, expired = false;
+  let candidate, next, stop, expired = false;
   async function initialize() {
     const provider = gpu === undefined ? globalThis.navigator?.gpu : gpu;
     if (!provider) throw Error("unavailable");
@@ -25,7 +27,7 @@ export async function selectRenderer(canvas, {
   }
   try {
     const ready = await Promise.race([initialize(), new Promise((_, reject) => {
-      timer = setTimeout(() => {
+      stop = visibleTimeout(() => {
         expired = true;
         reject(Error("WebGPU initialization timeout"));
       }, timeoutMs);
@@ -35,7 +37,7 @@ export async function selectRenderer(canvas, {
   } catch (error) {
     try { candidate?.dispose(); } catch (reason) { console.warn("WebGPU cleanup", reason); }
     return createWebGL(canvas, error?.message ?? String(error));
-  } finally { clearTimeout(timer); }
+  } finally { stop?.(); }
 }
 
 export function contextLost(renderer) {

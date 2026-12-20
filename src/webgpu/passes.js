@@ -20,6 +20,9 @@ export function installPasses(renderer, fallback, stats, owners, { PostProcessin
         source.removeEventListener("dispose", dispose);
         passes.delete(source);
         effect.dispose();
+        // The global model node can keep this last quad alive. Its fragment
+        // context points back to the post pass and the retired renderer.
+        quad.fragmentNode = null;
       };
       owners.add(dispose);
       source.addEventListener("dispose", dispose);

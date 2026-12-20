@@ -8,12 +8,13 @@
   "exports": {
     ".": "./src/index.js",
     "./src/*": "./src/*",
+    "./native/*": "./native/*",
     "./wasm/*": "./wasm/*",
     "./public/basis/*": "./public/basis/*",
     "./vendor/*": "./vendor/*",
     "./package.json": "./package.json"
   },
-  "files": ["src", "wasm", "public/basis", "vendor", "licenses", "THIRD_PARTY_NOTICES.md"],
+  "files": ["src", "native", "wasm", "public/basis", "vendor", "licenses", "THIRD_PARTY_NOTICES.md"],
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test",

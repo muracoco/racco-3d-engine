@@ -1,30 +1,74 @@
-// Only for loading screens and explicit transitions. Never fence normal frames.
-export const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+import { contextLost } from "./renderer.js";
+import { observeActivity, pageActive, visibleTimeout } from "./lifecycle.js";
+export { visibleTimeout };
+
+// Cancelling a loading view must not have to wait for a background rAF.
+export function nextPaint(signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    function cancel() {
+      cancelAnimationFrame(frame);
+      reject(signal.reason);
+    }
+    const frame = requestAnimationFrame(now => {
+      signal?.removeEventListener("abort", cancel);
+      resolve(now);
+    });
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+function startDeadline(onTimeout, ms, foregroundOnly) {
+  if (foregroundOnly && globalThis.document) return visibleTimeout(onTimeout, ms);
+  const timer = setTimeout(onTimeout, ms);
+  return () => clearTimeout(timer);
+}
+
+export function waitForVisible(signal) {
+  signal?.throwIfAborted();
+  if (pageActive()) return;
+  return new Promise((resolve, reject) => {
+    function check() {
+      if (!pageActive() && !signal?.aborted) return;
+      unsubscribe();
+      signal?.removeEventListener("abort", check);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve();
+    }
+    const unsubscribe = observeActivity(check);
+    signal?.addEventListener("abort", check);
+  });
+}
 
 // Cache the encoded file. Consumers get fresh buffers for APIs such as
 // decodeAudioData that take ownership of their input. A failed fetch is
 // retryable and the timeout covers the body as well as the headers.
-export function createFilePreload(url, { request = fetch, timeout = 18000 } = {}) {
+export function createFilePreload(url, { request = fetch, timeout = 18000, signal, foregroundOnly = false } = {}) {
   let pending, file, reload = false;
   async function download() {
+    signal?.throwIfAborted();
     const controller = new AbortController();
+    const cancel = () => controller.abort(signal.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
     const abort = () => controller.abort(new DOMException("Asset download timed out", "TimeoutError"));
     const deadline = performance.now() + timeout;
-    let timer = setTimeout(() => {
+    let stop = startDeadline(() => {
       // After a long frame, the overdue timer can run before a response
       // already queued by the browser. Give it one bounded chance to arrive.
-      if (performance.now() > deadline + 250) timer = setTimeout(abort, Math.min(timeout, 1000));
+      if (performance.now() > deadline + 250) stop = startDeadline(abort, Math.min(timeout, 1000), foregroundOnly);
       else abort();
-    }, timeout);
+    }, timeout, foregroundOnly);
     try {
       const response = await request(url, { cache: reload ? "reload" : "force-cache", signal: controller.signal });
       if (!response.ok) throw Error(`${url} HTTP ${response.status}`);
       const blob = await response.blob();
+      signal?.throwIfAborted();
       if (!blob.size) throw Error(`Empty file: ${url}`);
       file = blob;
       return blob;
     } finally {
-      clearTimeout(timer);
+      stop();
+      signal?.removeEventListener("abort", cancel);
     }
   }
   function preload() {
@@ -95,11 +139,14 @@ export function createPreloadQueue({ load, ready, yieldFrame = nextPaint, onErro
   };
 }
 
-export async function waitForSubmission(renderer, timeout = 20000) {
-  let timer, fence, gl, frame;
+export async function waitForSubmission(renderer, timeout = 20000, { signal, foregroundOnly = false } = {}) {
+  signal?.throwIfAborted();
+  let stop, cancel, fence, gl, frame;
   try {
     const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error("GPU completion timeout")), timeout);
+      stop = startDeadline(() => reject(Error("GPU completion timeout")), timeout, foregroundOnly);
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
     });
     const device = renderer.backend?.device;
     if (device) {
@@ -112,15 +159,22 @@ export async function waitForSubmission(renderer, timeout = 20000) {
     gl.flush();
     await Promise.race([new Promise((resolve, reject) => {
       function poll() {
-        const state = gl.clientWaitSync(fence, 0, 0);
-        if (state === gl.TIMEOUT_EXPIRED) frame = requestAnimationFrame(poll);
-        else if (state === gl.WAIT_FAILED) reject(Error("WebGL fence failed"));
-        else resolve();
+        try {
+          if (foregroundOnly && !pageActive()) {
+            frame = requestAnimationFrame(poll);
+            return;
+          }
+          const state = gl.clientWaitSync(fence, 0, 0);
+          if (state === gl.TIMEOUT_EXPIRED) frame = requestAnimationFrame(poll);
+          else if (state === gl.WAIT_FAILED) reject(Error("WebGL fence failed"));
+          else resolve();
+        } catch (error) { reject(error); }
       }
       poll();
     }), deadline]);
   } finally {
-    clearTimeout(timer);
+    stop();
+    signal?.removeEventListener("abort", cancel);
     if (frame != null) cancelAnimationFrame(frame);
     if (fence) gl.deleteSync(fence);
   }
@@ -155,11 +209,14 @@ export async function mapInSlices(items, build, {
   yieldTask = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0))
 } = {}) {
   const result = [];
-  let start = performance.now(), count = 0;
+  let start, count = 0;
   for (const item of items) {
     if (count && (count >= maxItems || performance.now() - start >= budgetMs)) {
       await yieldTask();
       count = 0;
+    }
+    if (!count) {
+      if (!pageActive()) await waitForVisible(signal);
       start = performance.now();
     }
     signal?.throwIfAborted();
@@ -167,4 +224,61 @@ export async function mapInSlices(items, build, {
     ++count;
   }
   return result;
+}
+
+// r181 compileAsync can continue polling a disposed renderer. Own the poll,
+// including cancellation while rAF is suspended. Each compile step is
+// synchronous: restore any temporary target, layers or camera before return.
+export async function prepareResources(renderer, {
+  compile = [], textures = [], signal, timeout = 20000
+} = {}) {
+  const work = new AbortController();
+  const cancel = () => work.abort(signal.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const stop = visibleTimeout(() => work.abort(new Error("GPU preparation timeout")), timeout);
+  const options = { signal: work.signal };
+  try {
+    await mapInSlices(compile, run => { run(); }, options);
+    work.signal.throwIfAborted();
+    // Native compute and pipeline creation belong to the backend. Never
+    // ask a GPUCanvasContext for GL extensions or upload render targets.
+    if (renderer.backend?.isWebGPUBackend) return;
+    if (compile.length && renderer.info?.programs?.length) {
+      const programs = renderer.info.programs.slice();
+      const gl = renderer.getContext();
+      const parallel = gl.getExtension("KHR_parallel_shader_compile");
+      if (parallel) {
+        for (const { program } of programs) {
+          while (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+            if (gl.isContextLost()) throw Error("WebGL context lost during preparation");
+            await nextPaint(work.signal);
+            await waitForVisible(work.signal);
+          }
+        }
+      }
+      // Resolve lazy uniform/attribute queries before a busy first draw.
+      await mapInSlices(programs, program => {
+        program.getUniforms();
+        program.getAttributes();
+      }, options);
+    }
+    await mapInSlices(new Set(textures), texture => {
+      if (texture?.image && !texture.isRenderTargetTexture) renderer.initTexture(texture);
+    }, options);
+    work.signal.throwIfAborted();
+  } finally {
+    stop();
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+// Only for an explicitly submitted first frame or a covered transition.
+// A queue completing in a background tab must not enable controls there.
+export async function waitForPresentation(renderer, { signal, paint = false, timeout } = {}) {
+  await waitForSubmission(renderer, timeout, { signal, foregroundOnly: true });
+  if (paint) await nextPaint(signal);
+  if (!pageActive()) await waitForVisible(signal);
+  signal?.throwIfAborted();
+  if (contextLost(renderer)) throw Error("device lost before presentation");
 }

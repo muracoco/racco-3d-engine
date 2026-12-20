@@ -39,6 +39,17 @@ function createShader(THREE, buildGraph, source, fallback, points) {
   return { version: source.version, material, sync, rebind };
 }
 
+// r181's shared shadow state saves the render callback until the next
+// shadow pass. Leave it an inert function when the owning device retires.
+function detachableDraw(draw) {
+  return {
+    render(object, scene, camera, geometry, source, group, lights, clipping, passId) {
+      return draw?.(object, scene, camera, geometry, source, group, lights, clipping, passId);
+    },
+    release() { draw = null; }
+  };
+}
+
 // Shared ShaderMaterial and instancing support. Supply surface hooks for
 // material modifications made through onBeforeCompile in the owning game.
 export function installMaterials(THREE, T, renderer, {
@@ -62,11 +73,7 @@ export function installMaterials(THREE, T, renderer, {
   fallback.needsUpdate = true;
   const owners = new Set();
   installPasses(renderer, fallback, stats, owners, { PostProcessing: THREE.PostProcessing, buildGraph, displayEnabled });
-  renderer.racco.dispose = () => {
-    for (const dispose of owners) dispose();
-    fallback.dispose();
-  };
-  renderer.setRenderObjectFunction((object, scene, camera, geometry, source, group, lights, clipping, passId) => {
+  const hook = detachableDraw((object, scene, camera, geometry, source, group, lights, clipping, passId) => {
     let material = source;
     const tone = renderer.getRenderTarget() ? null : renderer.racco.direct;
     const hooked = source.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
@@ -145,4 +152,10 @@ export function installMaterials(THREE, T, renderer, {
     renderer.renderObject(object, scene, camera, geometry, material, group, lights, clipping, passId);
     ++stats.draws;
   });
+  renderer.setRenderObjectFunction(hook.render);
+  renderer.racco.dispose = () => {
+    hook.release();
+    for (const dispose of owners) dispose();
+    fallback.dispose();
+  };
 }

@@ -1,28 +1,55 @@
-import { selectRenderer } from "./renderer.js";
-import { waitForSubmission } from "./readiness.js";
+import { createWebGLRenderer } from "./webgl.js";
+import { contextLost, selectRenderer } from "./renderer.js";
+import { observeActivity, observeContext, pageActive } from "./lifecycle.js";
+import { waitForPresentation } from "./readiness.js";
+
+// A WebGL-only host can acquire its actual drawing surface before importing
+// Three or downloading models. Never create a throwaway capability probe.
+export function reserveWebGL2(attributes, signal, onLost) {
+  signal.throwIfAborted();
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("webgl2", attributes);
+  if (!context || context.isContextLost()) throw Error("WebGL2 unavailable");
+  let pending = true;
+  function finish(owner) {
+    if (!pending) return;
+    pending = false;
+    signal.removeEventListener("abort", discard);
+    canvas.removeEventListener("webglcontextlost", onLost);
+    if (owner !== canvas && !context.isContextLost()) {
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  }
+  const discard = () => finish();
+  signal.addEventListener("abort", discard, { once: true });
+  canvas.addEventListener("webglcontextlost", onLost);
+  return { canvas, options: { ...attributes, context }, finish };
+}
 
 // A single pending frame, including during asynchronous first presentation.
 // The consumer owns scene resources, camera, motion policy and recovery UI.
-export async function createViewport(THREE, { webGL, onLost, maxDelta = .1, ...selection }) {
-  const canvas = document.createElement("canvas");
-  const renderer = await selectRenderer(canvas, {
-    ...selection,
-    createWebGL: target => new THREE.WebGLRenderer({ ...webGL, canvas: target })
-  });
+export async function createViewport(THREE, { webGL, reserved, onLost, maxDelta = .1, ...selection }) {
+  const canvas = reserved?.canvas ?? document.createElement("canvas");
+  let renderer;
+  try {
+    renderer = await selectRenderer(canvas, {
+      ...selection,
+      createWebGL: target => createWebGLRenderer(THREE, target, reserved?.options ?? webGL)
+    });
+  } finally {
+    reserved?.finish(renderer?.domElement);
+  }
   const element = renderer.domElement;
   let frame, previous, draw, waiting = false, dirty = false, closed = false;
   function fail(error) {
-    if (closed) return;
+    if (closed || lifetime.signal.aborted) return;
+    lifetime.abort();
     console.warn("3D viewport unavailable", error);
     onLost();
   }
-  function lost(event) {
-    event.preventDefault();
-    fail(event.type);
-  }
   function tick(now) {
     frame = undefined;
-    if (closed || document.hidden || waiting) return;
+    if (closed || !pageActive() || waiting || lifetime.signal.aborted) return;
     dirty = false;
     const elapsed = previous == null ? 0 : Math.min(maxDelta, Math.max(0, now - previous) / 1000);
     previous = now;
@@ -31,34 +58,25 @@ export async function createViewport(THREE, { webGL, onLost, maxDelta = .1, ...s
   function request() {
     if (closed) return;
     dirty = true;
-    if (draw && !waiting && frame == null && !document.hidden) frame = requestAnimationFrame(tick);
+    if (draw && !waiting && frame == null && pageActive() && !lifetime.signal.aborted) frame = requestAnimationFrame(tick);
   }
-  let resume;
+  const lifetime = new AbortController();
   function visibility() {
-    if (!document.hidden) resume?.();
     cancelAnimationFrame(frame);
     previous = frame = undefined;
     request();
   }
-  element.addEventListener("webglcontextlost", lost);
-  document.addEventListener("visibilitychange", visibility);
+  const stopContext = observeContext(element, { lost: event => fail(event.type) });
+  const stopActivity = observeActivity(visibility);
   return {
-    renderer, request,
+    renderer, request, fail,
     start(callback) { draw = callback; request(); },
     async present(ready) {
       waiting = true;
       try {
-        try {
-          await waitForSubmission(renderer);
-        } catch (error) {
-          // A background tab can suspend fence polling. Retry once on return.
-          if (closed || !document.hidden || error.message !== "GPU completion timeout") throw error;
-          await new Promise(resolve => { resume = resolve; });
-          resume = undefined;
-          if (closed) return;
-          await waitForSubmission(renderer);
-        }
-        if (closed) return;
+        const { signal } = lifetime;
+        await waitForPresentation(renderer, { signal });
+        if (closed || signal.aborted) return;
         previous = undefined;
         waiting = false;
         ready();
@@ -68,13 +86,16 @@ export async function createViewport(THREE, { webGL, onLost, maxDelta = .1, ...s
     dispose() {
       if (closed) return;
       closed = true;
-      resume?.();
+      lifetime.abort();
       cancelAnimationFrame(frame);
-      document.removeEventListener("visibilitychange", visibility);
-      element.removeEventListener("webglcontextlost", lost);
-      renderer.dispose();
-      renderer.forceContextLoss?.();
-      element.remove();
+      stopActivity();
+      stopContext();
+      const releaseContext = renderer.forceContextLoss && !contextLost(renderer);
+      try { renderer.dispose(); }
+      finally {
+        element.remove();
+        if (releaseContext) renderer.forceContextLoss();
+      }
     }
   };
 }
