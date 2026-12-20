@@ -4,6 +4,16 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./src/*": "./src/*",
+    "./wasm/*": "./wasm/*",
+    "./public/basis/*": "./public/basis/*",
+    "./vendor/*": "./vendor/*",
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "wasm", "public/basis", "vendor", "licenses", "THIRD_PARTY_NOTICES.md"],
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test",
