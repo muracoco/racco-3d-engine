@@ -10,6 +10,7 @@ const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
+const crowd = new URLSearchParams(location.search).get("demo") === "crowd";
 const fps = document.querySelector("#fps");
 let simulation, frames = 0, since;
 const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
@@ -126,6 +127,16 @@ async function start() {
         clock.reset();
         last = undefined;
       });
+    } else if (crowd) {
+      document.title = document.querySelector("h1").textContent = "Detour crowd";
+      document.querySelector("p").textContent = "Ten agents · Static obstacles · Gold line shows one planned route";
+      initial.setAttribute("aria-label", "Teal agents navigating around orange walls to gold rings");
+      const links = document.querySelectorAll("nav a");
+      links[0].href = "?demo=crowd&renderer=webgl2";
+      links[1].href = "?demo=crowd";
+      links[5].href = "./";
+      links[5].textContent = "Cube demo";
+      simulation = await (await import("./crowd.js")).createCrowd(scene, camera, draw);
     } else {
       simulation = createCube();
     }

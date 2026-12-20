@@ -123,3 +123,31 @@ argument is the displacement to the endpoint. A hit returns the nearest
 on visibility changes. Call `ball.dispose()` to remove one body and
 `world.dispose()` to release the remaining simulation. The caller owns the
 Three.js meshes and materials.
+
+## Optional Recast navigation
+
+Open `/?demo=crowd` to switch destinations or reset ten agents. The gold line
+shows one agent's planned path. The official wasm-compat bundle includes the
+Wasm binary and loads locally on the first navigation request.
+
+```js
+import { createNavigation } from "./src/navigation/detour.js";
+
+const nav = await createNavigation([floor, ...walls]);
+const route = nav.path(start, goal);
+const agent = nav.addAgent(start);
+if (agent) agent.moveTo(goal);
+
+// In the existing fixed-step loop
+clock.advance(elapsedSeconds, nav.step);
+const position = agent?.position();
+```
+
+Supply static Three.js meshes with XYZ position attributes and world-space
+points such as `{ x: 1, y: 0, z: 2 }`. Defaults are 32 agents, radius 0.25,
+height 1 and a 0.1-unit grid. Points must be over a polygon within one unit
+vertically. Missing or incomplete paths return an empty array. Invalid starts
+and full crowds return null. Rejected moves return false and keep the previous
+target. Use `agent.dispose()` for individual removal and `nav.dispose()` to
+release all agents, the crowd and its query, and the navmesh. Source meshes
+remain owned by the caller.

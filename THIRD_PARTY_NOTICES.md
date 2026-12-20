@@ -10,3 +10,4 @@ Third-party copyright and permission notices are retained. Nothing in the projec
 - Basis Universal (Apache-2.0), distributed with Three.js 0.181.2. The unchanged transcoder files and license are in `public/basis/`. Source: https://github.com/BinomialLLC/basis_universal
 - three-mesh-bvh (MIT): see `licenses/three-mesh-bvh-LICENSE.txt`. Source: https://github.com/gkjohnson/three-mesh-bvh
 - JoltPhysics.js 1.1.2 (MIT), see `licenses/jolt-physics-LICENSE.txt`. Source: https://github.com/jrouwe/JoltPhysics.js
+- Recast Navigation JS 0.44.0 (MIT), see `licenses/recast-navigation-LICENSE.txt`. Source: https://github.com/isaac-mason/recast-navigation-js
