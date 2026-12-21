@@ -12,7 +12,8 @@ const pipeline = demo === "pipeline";
 const gameplay = demo === "gameplay";
 const vfx = demo === "vfx";
 const transfer = demo === "transfer";
-const nodeDemo = pipeline || gameplay || transfer;
+const fx = demo === "fx";
+const nodeDemo = fx || pipeline || gameplay || transfer;
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
@@ -162,6 +163,7 @@ async function start() {
       simulation = createCube();
     }
     renderer = await runtime.enable(() => selectRenderer(initial, {
+      allowSoftware: fx && new URLSearchParams(location.search).get("renderer") === "webgpu",
       createWebGL: nodeDemo ? async canvas => {
         const { WebGPURenderer } = await import("three/webgpu");
         const gl = new WebGPURenderer({ canvas, forceWebGL: true });
@@ -175,7 +177,10 @@ async function start() {
       }
     }));
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
-    if (transfer) {
+    if (fx) {
+      simulation = await runtime.enable(async () =>
+        (await import("./fx.js")).createShowcase({ scene, camera, renderer, runtime }));
+    } else if (transfer) {
       simulation = await (await import("./transfer.js")).createTransfer(scene, camera, renderer);
     } else if (vfx) {
       simulation = await (await import("./vfx.js")).createVFX(scene, camera, renderer);
