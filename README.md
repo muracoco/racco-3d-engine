@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.0.0.tgz three@0.187.0
+npm install ./racco-3d-engine-2.0.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -197,7 +197,7 @@ batch. Rebuilding only changes live entries and reuses their IDs.
 
 ## Limits
 
-Three.js is pinned to 0.187.0. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
+Three.js is pinned to 0.188.0. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md) for reused code and attributions. Original project code is [MIT licensed](LICENSE).
 
