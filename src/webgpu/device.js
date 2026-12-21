@@ -79,17 +79,6 @@ export function bindShadowDrawLifetime(objects, drawOwner) {
   };
 }
 
-// r181's geometry disposer closes over the first RenderObject. Shared
-// geometry (notably the global sprite quad) would retain its first scene
-// owner for the life of the renderer. The disposer only needs the buffers.
-function bindGeometryLifetime(geometries) {
-  const init = geometries?.initGeometry;
-  if (typeof init !== "function") return;
-  geometries.initGeometry = function (draw) {
-    const attributes = draw.getAttributes();
-    return init.call(this, { geometry: draw.geometry, getAttributes: () => attributes });
-  };
-}
 
 // In r181 a sampler subscribes to its texture, but deleting a render binding
 // only evicts the bind group. Its texture setter detaches that listener.
@@ -183,7 +172,6 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     if (!renderer.backend.isWebGPUBackend || renderer.backend.device !== device) throw new Error("not native WebGPU");
     nameInstanceMatrices(renderer.backend);
     bindDrawBindings(renderer._bindings);
-    bindGeometryLifetime(renderer._geometries);
     releaseDataTextures = bindDataTextureLifetime(renderer);
     releaseDraws = bindShadowDrawLifetime(renderer._objects, drawOwner);
     renderer.capabilities = { getMaxAnisotropy: () => 16, maxTextureSize: device.limits.maxTextureDimension2D };
