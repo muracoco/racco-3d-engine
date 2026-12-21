@@ -1,4 +1,7 @@
 import * as T from "three/webgpu";
+import { pass } from "three/tsl";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createPanel } from "./examples/fx-panel.js";
 
 // These presets are example artwork. Each selection imports only its own plugin.
 function knot(p, q) {
@@ -36,6 +39,9 @@ async function optics(name, options) {
 }
 
 const studies = {
+  soundKeys: async options => (await import("./examples/fx-space.js")).audio(options),
+  echospace: async options => (await import("./examples/fx-space.js")).echoes(options),
+  horizon: async options => (await import("./examples/fx-space.js")).sky(options),
   starglow: options => optics("starglow", options),
   shine: options => optics("shine", options),
   lux: options => optics("lux", options),
@@ -90,45 +96,94 @@ const studies = {
   }
 };
 
-export async function createShowcase({ scene, camera, renderer, runtime }) {
-  const url = new URL(location.href);
-  const selection = url.searchParams.get("effect");
-  const name = Object.hasOwn(studies, selection) ? selection : "particular";
-  const quality = url.searchParams.get("quality") || "high";
-  document.title = document.querySelector("h1").textContent = "Racco FX · " + name;
-  document.querySelector("p").textContent = "Procedural 3D • " + quality.toUpperCase();
-  const legend = document.querySelector("#legend");
-  for (const key of Object.keys(studies)) {
-    const link = document.createElement("a");
-    url.searchParams.set("effect", key);
-    link.href = url.href;
-    link.textContent = key;
-    legend.append(link);
-  }
+// Only the emissive studies opt into an additional bloom pass in this gallery.
+async function galleryBloom({ scene, camera, renderer, owner, quality }) {
+  if (!["high", "ultra"].includes(quality)) return;
+  if (renderer.backend.isWebGLBackend && !renderer.getContext().getExtension("EXT_color_buffer_float")) return;
+  const { bloom } = await import("three/addons/tsl/display/BloomNode.js");
+  if (owner.closed) return;
+  const capture = owner.own(pass(scene, camera, { samples: 0 }));
+  const input = capture.getTextureNode();
+  const light = owner.own(bloom(input, .38, .33, .8));
+  const pipeline = owner.own(new T.RenderPipeline(renderer, input.add(light)));
+  return () => pipeline.render();
+}
+
+export async function createShowcase({ scene, camera, renderer, runtime, draw }) {
+  const panel = createPanel(renderer.domElement);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enablePan = false;
+  controls.minDistance = 2;
+  controls.maxDistance = 12;
   const key = new T.DirectionalLight(0xc5f6ff, 2.6);
   key.position.set(-3, 4, 2);
   const fill = new T.HemisphereLight(0xa5c9ff, 0xf49b7a, 1.4);
   scene.add(key, fill);
   scene.background = new T.Color(0x060c1b);
-  camera.position.set(1.5, 1, 6.4);
-  camera.lookAt(0, 0, 0);
-  renderer.domElement.setAttribute("aria-label", name + " • real-time 3D");
-  const owner = runtime.scope();
-  const effect = await runtime.enable(() => studies[name]({ scene, camera, renderer, quality, owner }), owner);
-  let elapsed = 0;
+  let effect, owner, renderFX, elapsed = 0, baseGain = 1, paused = false, loading = false;
+  function redraw() {
+    if (paused && effect && !loading) draw?.();
+  }
+  async function select(name) {
+    if (loading || runtime.signal.aborted) return;
+    loading = true;
+    panel.notice.textContent = "Loading…";
+    effect = renderFX = null;
+    owner?.dispose();
+    owner = runtime.scope();
+    const quality = panel.quality.value.toLowerCase();
+    const options = { scene, camera, renderer, quality, owner };
+    try {
+      camera.position.set(1.5, 1, name === "particular" ? 7.8 : 6.4);
+      camera.lookAt(0, 0, 0);
+      const next = await runtime.enable(() => studies[name](options), owner);
+      const extra = ["particular", "form", "stroke3d", "tao", "echospace"].includes(name)
+        ? await galleryBloom(options) : null;
+      if (owner.closed) return;
+      controls.update();
+      controls.saveState();
+      baseGain = next.intensity.value;
+      elapsed = 0;
+      effect = next;
+      renderFX = next.render ?? extra;
+      panel.select(name);
+      panel.notice.textContent = "";
+    } catch (error) {
+      owner.dispose();
+      if (!runtime.signal.aborted) {
+        panel.notice.textContent = error.message;
+        console.error(error);
+      }
+    } finally {
+      loading = false;
+      redraw();
+    }
+  }
+  const dispose = () => {
+    owner?.dispose();
+    controls.dispose();
+    scene.remove(key, fill);
+    key.dispose();
+    fill.dispose();
+  };
+  controls.addEventListener("change", redraw);
+  await select(panel.initial);
+  panel.bind(select, () => controls.reset(), redraw);
   return {
-    render: effect.render,
     step(dt) { elapsed += dt; },
     sync() {
+      if (!effect) return;
+      effect.intensity.value = baseGain*panel.gain.valueAsNumber/100;
       if (effect.forces?.length) effect.forces[0].position.value.x = 1.55*Math.sin(effect.time.value);
       effect.update(elapsed, camera);
       elapsed = 0;
     },
-    dispose() {
-      owner.dispose();
-      scene.remove(key, fill);
-      key.dispose();
-      fill.dispose();
-    }
+    render() {
+      if (!effect) return;
+      if (renderFX) renderFX();
+      else renderer.render(scene, camera);
+    },
+    setPaused(value) { paused = value; },
+    dispose
   };
 }

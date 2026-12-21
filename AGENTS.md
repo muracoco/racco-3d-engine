@@ -10,3 +10,10 @@
 - /pipeline and /precompile own preparation and quality changes. /batches, /assets, /chunks, /loaders and /bvh own separate scene concerns. Release leases instead of deleting shared assets.
 - /physics, /navigation, /animation and /vfx are optional. Keep /navigation/bake on the authoring side for prebuilt meshes. See README.md for initialization, update and disposal contracts.
 - Run npm test and npm run build for engine edits. Smoke the affected example and check the cube does not request unused modules. Report real GPU, software WebGPU, WebGL2 fallback and offscreen results separately. For distribution changes verify npm pack with an independent consumer.
+
+## Procedural FX
+
+- Each real-time effect has one explicit `racco-3d-engine/fx/<name>` entry. Import it inside the existing runtime's `enable` factory. Keep demos, DOM, audio playback and artwork out of the plugin modules. Do not re-export the library from the root. The separate `/vfx` atlas player remains available for authored flipbooks.
+- Use TSL and `WebGPURenderer` for both native WebGPU and the WebGL2 backend (`forceWebGL: true`). Use the application's clock, update FX once per presentation with elapsed seconds, and keep simulation deterministic. Do not start a second renderer or animation loop.
+- Select the quality at construction. Replace the feature scope when changing quality or renderer. Dispose owned GPU resources, history, audio taps and passes, never the caller's light, textures, scene pass, source meshes or AudioContext. Use a single final render per frame.
+- For FX changes run the affected study in `/?demo=fx&effect=<name>`, including the TSL WebGL2 route. Verify the cube loads no FX chunks. See README for case-sensitive subpaths, parameter units and integration examples.

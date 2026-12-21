@@ -111,6 +111,7 @@ async function startPhysics() {
 | `/precompile`、`/pipeline` | `precompileScene` で事前準備。`createRenderPipeline(renderer, scene, camera)` → `await prepare("ultra")` → 毎描画で `render()`。終了時は `runtime.forget(pipeline)` 後に `await pipeline.dispose()` |
 | `/physics`、`/navigation` | `createJoltWorld`、`createNavigation(meshesOrBytes)` を await し、固定更新で各 `step(dt)` を呼ぶ。`/navigation/bake` の `bakeNavigation` は事前生成用 |
 | `/animation`、`/vfx` | `createAnimatedInstances` でキャラクターを生成。`await loadFlipbook(renderer, url)` でプールを作り、`play` と `update(dt, camera)` で再生 |
+| `/fx/<name>` | 粒子、曲面、パス、光学効果、音声解析、残像、空を個別に読み込む。下の [Procedural FX](#procedural-fx) と `/?demo=fx` を参照 |
 | `/trs`、`/worker` | `loadCore({ packed: true })` と `trsView` を `createTRSBatch` に渡す。別スレッドを使う場合は親の `createWorkerSimulation` と子の `runSimulationWorker` を組み合わせる |
 | `/loaders`、`/decoder`、`/bvh` | `createAssetLoader` で圧縮モデルと KTX2、単独デコードは `MeshoptDecoder`、静的メッシュには `attachStaticBVH` |
 | `/batches`、`/assets`、`/chunks` | `createDetailBatch` で LOD、`createAssetCache` でメモリ予算、`createChunkStream` で周辺のロードと解放 |
@@ -386,6 +387,105 @@ Options include `loop`, `fadeIn`, `fadeOut` in seconds and normal/additive
 blending. Call update once per draw. Full pools return 0. Stop early via
 `stop(id)`. Dispose borrowed `createFlipbook(renderer, atlas, sheet, options)`
 pools before disposing the loader-owned pool and its texture.
+
+## Procedural FX
+
+Run `npm run dev` and open `/?demo=fx` in the engine repository. Drag to
+orbit, scroll to zoom, or use `/?demo=fx&effect=starglow&renderer=webgl2` to
+open a study directly. Sound Keys starts local test tones on **Play tones**.
+These original, procedural effects use geometry, TSL and Web Audio. They
+require no external player, sprite atlas or remote service.
+
+### Connect to the existing runtime
+
+Use the starter above. For a view that uses TSL, replace its `createWebGL`
+callback with the following so the same nodes run on both backends. The
+classic `WebGLRenderer` cannot evaluate them.
+
+```js
+async function createWebGL(canvas) {
+  const { WebGPURenderer } = await import("three/webgpu");
+  const gl = new WebGPURenderer({ canvas, forceWebGL: true });
+  await gl.init();
+  return gl;
+}
+```
+
+Acquire only the effects used by this scene. For example, this burst uses
+GPU flight with CPU contact and child emission events. It reuses a bounded
+pool and limits auxiliary particles to one generation.
+
+```js
+const owner = runtime.scope();
+const sparks = await runtime.enable(async () => {
+  const { createParticular } = await import("racco-3d-engine/fx/particular");
+  return createParticular({
+    scene, quality: "high", shape: "cone", rate: 0, floor: -1,
+    colors: [0xffffff, 0x83eaff, 0x195aff], intensity: 2,
+    turbulence: { strength: .14, fadeIn: .2 }, aux: { onCollision: 3 }
+  });
+}, owner);
+sparks.emit(120);
+
+// Call once before drawing, with elapsed seconds from the app clock.
+function updateFX(dt) {
+  sparks.update(dt, camera);
+}
+
+// Stop calling updateFX, then call owner.dispose() on scene exit.
+```
+
+All factories take one options object. Select `quality` at creation
+(`low`, `medium`, `high` by default, or `ultra`). Density, subdivisions,
+sample counts or FFT size scale by effect. Replace the scope on a device
+or quality change. The effects never start a render loop. Geometry effects
+attach `.object` to the supplied `scene`. Omit the scene to parent it
+yourself. Update exposed uniforms such as `sparks.intensity.value` in
+place. Do not dispose shared light, texture, source, audio or pass inputs
+with the effect. Each handle supports repeated `dispose()`.
+
+### Public modules
+
+Append the exact name to `racco-3d-engine/fx/`. Angles use radians,
+durations use seconds and dimensions use scene units. Numeric curves and
+`colors` arrays are evenly spaced from start to end. For emission use
+`blend: "additive"` or `"normal"`. For translucent HDR highlights keep the
+scene linear until the final output transform.
+
+| Name | Factory | Main options and live controls |
+| --- | --- | --- |
+| `particular` | `createParticular` | `shape` point/box/sphere/ring/cone, `rate`, `capacity`, `direction`, `spread`, `speed`, `speedRandom`, `inherit`, `life`, `size`, `opacity`, `gravity`, `wind`, `drag`, `floor`, `bounce`, `turbulence` (strength, frequency, speed, fadeIn), `aux` (interval, onCollision). Move `.emitter` and `.velocity` or call `.emit(count, positionVector, velocityVector)`. |
+| `form` | `createForm` | `shape` box/sphere/hex, `dimensions`, `density` as XYZ, `disperse`, `twist`, `displacement`, `sizeNoise`, `opacityNoise`, `edge`, `forces`, optional `image` texture (red channel), `.audio.value`. |
+| `mir` | `createMir` | `shape` plane/cylinder/sphere, `segments: [x,y]`, `amplitude`, `ridge`, `mode` fill/wireframe/points, `flat`, `fresnel`, `environment`, `reflection`, scene `fog`. Add lights for lit surfaces. |
+| `tao` | `createTao` | `points`, `section` ribbon/tube/polygon/spheres, `sides`, `thickness`, `taper`, `displacement`, `map`, `uvSpeed`, `fresnel`, `repeat`. |
+| `stroke3d` | `createStroke3D` | Camera-facing path with `points`, `start`, `end`, `offset`, `loop`, `speed`, `thickness`, `feather`, `tail`, `head` or a custom `taper`, `repeat`. |
+| `geo` | `createGeo` | `source` mesh or geometry, `mode` linear/grid/radial/sphere, `count`, `grid`, `spacing`, `radius`, `increment`, `jitter`, `lookAt` point or object, `displacement`, `scaleNoise`, `scaleForce`, `forces`. |
+| `starglow` | `createStarglow` | `mode` post/local, `threshold`, `length`, `rotation`, `shimmer`, `colors`, `directions` (1–8 evenly spaced length multipliers, 0 disables a ray). Local mode uses a 3D core and tapered beams. |
+| `shine` | `createShine` | `source` as top-left UV [u,v], world XYZ or Object3D, `length`, `threshold`, `shimmer`, `colors` from shadow to highlight, `blend` additive/screen. |
+| `lux` | `createLux` | `light` PointLight or SpotLight, `reach`, `falloff`, `feather`, `noise`, `frequency`, `speed`, `depthFade`. The first opaque depth limits the light volume. |
+| `soundKeys` | `createSoundKeys` | Existing `source` AudioNode or connected `analyser`, optional `fftSize`, 1–3 `bands`. Call `.reset()` to clear triggers and accumulators. |
+| `echospace` | `createEchospace` | `source` mesh or group, `delay`, `count`, `sampleRate`, local `position`, `rotation`, `scale`, `opacity`, `jitter`. Child layouts are captured once. Call `.reset()` after teleporting the parent. |
+| `horizon` | `createHorizon` | Perspective sky with `panorama` equirectangular texture or `zenith`, `horizon`, `ground`, `height`, `softness`, `sunDirection`, `sunSize`, `halo`, `azimuth`, `exposure`, `saturation`. Supply a second sky as `dusk` and animate `.blend.value` from 0 to 1. |
+
+- **Fields** use `frequency`, `octaves`, XYZ `scroll` and `speed`. Form and
+  Geo accept `forces: [{ position: [0,0,0], radius: 1, feather: .7, strength: 1 }]`.
+  Negative strengths attract. Animate `.forces[i].position.value` in local space.
+- **Paths** take at least two XYZ points, three for a loop. Use `.setPath(points)`
+  or `.pushPoint(point)` for live trails. Trim with `.start.value`, `.end.value`
+  and `.offset.value` in 0–1. `repeat` accepts `count`, `position`, `rotation`,
+  `scale`, `timeOffset` and `decay`.
+- **Optics** take `{ renderer, scene, camera }`. Call `.update(dt)` after moving
+  the camera and lights, then `.render()` as the only final draw. For a shared
+  TSL graph, pass an existing `scenePass` from `pass(scene, camera)` and optionally
+  the preceding RGBA node as `base`. Use `.outputNode` in the app's single
+  `RenderPipeline`. The app owns that pass and pipeline. Local Starglow is a
+  geometry effect. WebGL2 without float color targets uses LDR for owned passes.
+- **Audio** taps an existing signal without starting playback. Each band takes
+  `{ hz: [30, 200], threshold: .12, falloff: "exponential", decay: .22, mode: "instant", range: [0, 1] }`.
+  Falloff supports none/linear/exponential. Integrate accumulates up to 1
+  before range mapping, trigger fires on rising edges. Use lower-case mode
+  names. Read the reused output array once per frame, e.g.
+  `form.audio.value = keys.update(dt)[0]`, before updating visuals.
 
 ## Packed transforms and workers
 

@@ -2,11 +2,7 @@ import { AdditiveBlending, MeshBasicNodeMaterial, NormalBlending, Vector3 } from
 import { color, float, mix, uniform } from "three/tsl";
 
 // The app supplies seconds. No private clock, render loop, device or global cache.
-export function budget(quality = "high") {
-  const index = ["low", "medium", "high", "ultra"].indexOf(quality.toLowerCase());
-  if (index < 0) throw RangeError("Expected low, medium, high or ultra");
-  return { index, fraction: [.25, .5, .75, 1][index] };
-}
+export { budget } from "./quality.js";
 
 export function vector(value) {
   return value.isVector3 ? value.clone() : new Vector3().fromArray(value);

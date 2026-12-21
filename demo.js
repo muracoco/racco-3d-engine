@@ -179,7 +179,7 @@ async function start() {
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
     if (fx) {
       simulation = await runtime.enable(async () =>
-        (await import("./fx.js")).createShowcase({ scene, camera, renderer, runtime }));
+        (await import("./fx.js")).createShowcase({ scene, camera, renderer, runtime, draw }));
     } else if (transfer) {
       simulation = await (await import("./transfer.js")).createTransfer(scene, camera, renderer);
     } else if (vfx) {
