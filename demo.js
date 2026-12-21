@@ -10,6 +10,7 @@ const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2
 const demo = new URLSearchParams(location.search).get("demo");
 const pipeline = demo === "pipeline";
 const gameplay = demo === "gameplay";
+const vfx = demo === "vfx";
 const nodeDemo = pipeline || gameplay;
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
@@ -78,7 +79,7 @@ function frame(now) {
 }
 function restoreGL() {
   if (!renderer?.backend?.isWebGPUBackend) return;
-  if (nodeDemo) {
+  if (nodeDemo || vfx) {
     const url = new URL(location.href);
     url.searchParams.set("renderer", "webgl2");
     location.replace(url);
@@ -105,9 +106,9 @@ function setPause(value) {
 }
 async function start() {
   try {
-    if (nodeDemo) {
-      document.title = document.querySelector("h1").textContent = gameplay ? "Crossing paths" : "Horizon light";
-      document.querySelector("p").textContent = gameplay ? "Jolt gates · Baked Detour tiles · Two animation clips" : "Switch quality · Emissive bloom · Two shadow cascades";
+    if (nodeDemo || vfx) {
+      document.title = document.querySelector("h1").textContent = vfx ? "Arc bloom" : gameplay ? "Crossing paths" : "Horizon light";
+      document.querySelector("p").textContent = vfx ? "Atlas.json bursts · Grid loops" : gameplay ? "Jolt gates · Baked Detour tiles · Two animation clips" : "Switch quality · Emissive bloom · Two shadow cascades";
       const links = document.querySelectorAll("nav a");
       links[0].href = "?demo="+demo+"&renderer=webgl2";
       links[1].href = "?demo="+demo;
@@ -171,7 +172,9 @@ async function start() {
       }
     });
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
-    if (gameplay) {
+    if (vfx) {
+      simulation = await (await import("./vfx.js")).createVFX(scene, camera, renderer);
+    } else if (gameplay) {
       simulation = await (await import("./gameplay.js")).createGameplay(scene, camera, renderer, draw);
     } else if (pipeline) {
       simulation = await (await import("./pipeline.js")).createPipelineDemo(scene, camera, renderer, draw);

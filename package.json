@@ -15,6 +15,7 @@
     "./navigation": "./src/navigation/detour.js",
     "./navigation/bake": "./src/navigation/bake.js",
     "./animation": "./src/animation.js",
+    "./vfx": "./src/vfx.js",
     "./precompile": "./src/precompile.js",
     "./src/*": "./src/*",
     "./native/*": "./native/*",
