@@ -7,7 +7,10 @@ const status = document.querySelector("#status");
 const pause = document.querySelector("#pause");
 const initial = document.querySelector("canvas");
 const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2";
-const pipeline = new URLSearchParams(location.search).get("demo") === "pipeline";
+const demo = new URLSearchParams(location.search).get("demo");
+const pipeline = demo === "pipeline";
+const gameplay = demo === "gameplay";
+const nodeDemo = pipeline || gameplay;
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
@@ -75,7 +78,7 @@ function frame(now) {
 }
 function restoreGL() {
   if (!renderer?.backend?.isWebGPUBackend) return;
-  if (pipeline) {
+  if (nodeDemo) {
     const url = new URL(location.href);
     url.searchParams.set("renderer", "webgl2");
     location.replace(url);
@@ -102,12 +105,12 @@ function setPause(value) {
 }
 async function start() {
   try {
-    if (pipeline) {
-      document.title = document.querySelector("h1").textContent = "Horizon light";
-      document.querySelector("p").textContent = "Switch quality · Emissive bloom · Two shadow cascades";
+    if (nodeDemo) {
+      document.title = document.querySelector("h1").textContent = gameplay ? "Crossing paths" : "Horizon light";
+      document.querySelector("p").textContent = gameplay ? "Jolt gates · Baked Detour tiles · Two animation clips" : "Switch quality · Emissive bloom · Two shadow cascades";
       const links = document.querySelectorAll("nav a");
-      links[0].href = "?demo=pipeline&renderer=webgl2";
-      links[1].href = "?demo=pipeline";
+      links[0].href = "?demo="+demo+"&renderer=webgl2";
+      links[1].href = "?demo="+demo;
     } else if (orbits) {
       document.title = document.querySelector("h1").textContent = "Orbital currents";
       document.querySelector("p").textContent = "10,000 instances · 3 batches · C++ / Wasm";
@@ -155,7 +158,7 @@ async function start() {
       simulation = createCube();
     }
     renderer = await selectRenderer(initial, {
-      createWebGL: pipeline ? async canvas => {
+      createWebGL: nodeDemo ? async canvas => {
         const { WebGPURenderer } = await import("three/webgpu");
         const gl = new WebGPURenderer({ canvas, forceWebGL: true });
         await gl.init();
@@ -168,7 +171,9 @@ async function start() {
       }
     });
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
-    if (pipeline) {
+    if (gameplay) {
+      simulation = await (await import("./gameplay.js")).createGameplay(scene, camera, renderer, draw);
+    } else if (pipeline) {
       simulation = await (await import("./pipeline.js")).createPipelineDemo(scene, camera, renderer, draw);
     } else if (terrain) {
       simulation = await (await import("./terrain.js")).createTerrain(scene, camera, renderer);

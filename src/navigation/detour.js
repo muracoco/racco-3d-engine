@@ -1,30 +1,28 @@
 let ready;
 async function loadNavigation() {
-  const [core, three] = await Promise.all([
-    import("@recast-navigation/core"), import("@recast-navigation/three")
-  ]);
+  const core = await import("@recast-navigation/core");
   await core.init(); // Official wasm-compat bundle includes the binary.
-  return { core, three };
+  return core;
 }
 
 export async function createNavigation(meshes, { maxAgents = 32, radius = .25, height = 1 } = {}) {
   if (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 4096 ||
       !Number.isFinite(radius) || radius <= 0 || !Number.isFinite(height) || height <= 0)
     throw RangeError("Invalid crowd settings");
-  const { core, three } = await (ready ??= loadNavigation().catch(error => {
+  const core = await (ready ??= loadNavigation().catch(error => {
     ready = undefined;
     throw error;
   }));
   const { Crowd, CrowdAgent, Raw, Detour } = core;
-  const build = three.threeToSoloNavMesh(meshes, {
-    cs: .1, ch: .1, walkableRadius: Math.ceil(radius / .1),
-    walkableHeight: Math.max(3, Math.ceil(height / .1)), walkableClimb: 2
-  });
-  if (!build.success) throw Error(build.error);
-  const { navMesh } = build;
+  const baked = meshes instanceof Uint8Array;
+  if (baked && (meshes.length < 40 || new DataView(meshes.buffer, meshes.byteOffset).getUint32(0, true) !== 0x4d534554))
+    throw Error("Expected an exported Detour mesh");
+  const tiles = baked && await import("./tiles.js");
+  const navMesh = baked ? core.importNavMesh(meshes).navMesh :
+    await (await import("./bake.js")).generateNavigation(meshes, { radius, height });
   const crowd = new Crowd(navMesh, { maxAgents, maxAgentRadius: radius });
   const query = crowd.navMeshQuery;
-  const agents = new Set();
+  const agents = new Map();
   let disposed = false;
 
   // Detour copies these parameters into each agent. Keep one owned allocation
@@ -75,22 +73,35 @@ export async function createNavigation(meshes, { maxAgents = 32, radius = .25, h
     const index = crowd.raw.addAgent([start.x, start.y, start.z], params);
     if (index < 0) return null;
     const agent = new CrowdAgent(crowd, index);
+    let goal;
     const handle = {
       position: () => agents.has(handle) ? agent.position() : null,
       moveTo(target) {
         if (!agents.has(handle)) return false;
         const route = path(agent.position(), target);
-        return route.length > 0 && agent.requestMoveTarget(route.at(-1));
+        if (!route.length || !agent.requestMoveTarget(route.at(-1))) return false;
+        goal = route.at(-1);
+        return true;
       },
       dispose() {
         if (agents.delete(handle)) crowd.removeAgent(index);
       }
     };
-    agents.add(handle);
+    agents.set(handle, () => {
+      const next = project(agent.position());
+      agent.resetMoveTarget();
+      if (!next) return handle.dispose();
+      agent.teleport(next.nearestPoint);
+      if (goal) handle.moveTo(goal);
+    });
     return handle;
   }
 
+  const streaming = tiles && tiles.attachTiles(core, navMesh, () => {
+    for (const reset of agents.values()) reset();
+  });
   return {
+    ...streaming?.api,
     path, addAgent,
     step(dt) {
       if (!disposed && Number.isFinite(dt) && dt > 0) crowd.update(dt);
@@ -98,7 +109,7 @@ export async function createNavigation(meshes, { maxAgents = 32, radius = .25, h
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const agent of agents) agent.dispose();
+      for (const agent of agents.keys()) agent.dispose();
       Raw.destroy(params);
       // The native dtNavMeshQuery belongs to dtCrowd. Only delete the
       // JS binding's separately allocated filter and C++ wrapper here.
@@ -106,6 +117,7 @@ export async function createNavigation(meshes, { maxAgents = 32, radius = .25, h
       Raw.destroy(query.raw);
       crowd.destroy();
       navMesh.destroy();
+      if (streaming) streaming.dispose();
     }
   };
 }

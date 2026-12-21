@@ -25,7 +25,8 @@ function createInterface(J) {
 
 let modulePromise;
 
-export async function createJoltWorld() {
+export async function createJoltWorld({ gameplay = false } = {}) {
+  const extension = gameplay && await import("./gameplay.js");
   const J = await (modulePromise ??= loadJolt().catch(error => {
     modulePromise = undefined;
     throw error;
@@ -41,7 +42,7 @@ export async function createJoltWorld() {
     new J.BodyFilter(), new J.ShapeFilter()];
   let disposed = false;
 
-  function add(mesh, { size, radius, fixed = false }) {
+  function add(mesh, { size, radius, fixed = false }, sensor = false) {
     if (disposed) throw Error("Physics world disposed");
     const p = mesh.position, q = mesh.quaternion;
     const dimensions = radius == null ? size : [radius];
@@ -62,6 +63,7 @@ export async function createJoltWorld() {
     J.destroy(position);
     J.destroy(rotation);
     config.mRestitution = .35;
+    config.mIsSensor = sensor;
     const body = bodies.CreateBody(config);
     J.destroy(config); // Shape references now belong to the body.
     if (!J.getPointer(body)) throw Error("Jolt body capacity exceeded");
@@ -72,6 +74,7 @@ export async function createJoltWorld() {
       mesh,
       dispose() {
         if (entries.get(key)?.handle !== handle) return;
+        features?.remove(handle);
         entries.delete(key);
         const current = body.GetID();
         bodies.RemoveBody(current);
@@ -82,10 +85,15 @@ export async function createJoltWorld() {
     return handle;
   }
 
+  const features = extension ? extension.installGameplay(J, world, system, filters, entries, add) : null;
   return {
-    add,
+    ...features?.api,
+    add: (mesh, options) => add(mesh, options),
     step(dt) {
-      if (!disposed && Number.isFinite(dt) && dt > 0) world.Step(dt, 1);
+      if (disposed || !Number.isFinite(dt) || dt <= 0) return;
+      features?.move(dt);
+      world.Step(dt, 1);
+      features?.notify();
     },
     sync() {
       if (disposed) return;
@@ -113,6 +121,7 @@ export async function createJoltWorld() {
       if (disposed) return;
       disposed = true;
       for (const { handle } of entries.values()) handle.dispose();
+      features?.dispose();
       for (const resource of [...filters, collector, settings, ray, world]) J.destroy(resource);
     }
   };
