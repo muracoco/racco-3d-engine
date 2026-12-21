@@ -72,7 +72,7 @@ export function installMaterials(THREE, T, renderer, {
   fallback.magFilter = fallback.minFilter = THREE.LinearFilter;
   fallback.needsUpdate = true;
   const owners = new Set();
-  installPasses(renderer, fallback, stats, owners, { PostProcessing: THREE.PostProcessing, buildGraph, displayEnabled });
+  installPasses(renderer, fallback, stats, owners, { PostProcessing: THREE.RenderPipeline, buildGraph, displayEnabled });
   const hook = detachableDraw((object, scene, camera, geometry, source, group, lights, clipping, passId) => {
     let material = source;
     const tone = renderer.getRenderTarget() ? null : renderer.racco.direct;

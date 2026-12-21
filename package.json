@@ -27,7 +27,7 @@
     "@recast-navigation/three": "0.44.0",
     "jolt-physics": "1.1.2",
     "meshoptimizer": "1.3.0",
-    "three": "0.181.2",
+    "three": "0.187.0",
     "three-mesh-bvh": "0.10.1"
   },
   "devDependencies": { "vite": "6.4.3" }

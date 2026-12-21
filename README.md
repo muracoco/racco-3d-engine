@@ -64,7 +64,7 @@ versioned compiler such as `clang++-19`.
 
 ## Limits
 
-Three.js is pinned to 0.181.2. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
+Three.js is pinned to 0.187.0. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md) for reused code and attributions. Original project code is [MIT licensed](LICENSE).
 

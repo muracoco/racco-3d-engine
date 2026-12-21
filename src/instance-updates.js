@@ -20,3 +20,17 @@ export function updateInstanceStreams(mesh) {
   updateInstancePrefix(mesh.instanceMatrix, mesh.count);
   updateInstancePrefix(mesh.instanceColor, mesh.count);
 }
+
+// Offsets are in vertices. Keep pending writes until Three uploads them.
+export function markAttributeRange(attribute, first, count) {
+  if (count <= 0) return;
+  const start = first * attribute.itemSize;
+  const size = count * attribute.itemSize;
+  const previous = attribute.updateRanges.at(-1);
+  if (previous && start >= previous.start && start <= previous.start + previous.count) {
+    previous.count = Math.max(previous.count, start + size - previous.start);
+  } else {
+    attribute.addUpdateRange(start, size);
+  }
+  attribute.needsUpdate = true;
+}
