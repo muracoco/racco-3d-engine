@@ -5,7 +5,15 @@ owns initialization, fixed updates when requested, and teardown. Enable only
 the features the view needs. Keep input, artwork, rules and saves in the app.
 The examples use local assets and run without site files or credentials.
 
-## Start a project
+## 新作を始めるときの手順（開発者・AIエージェント共通）
+
+1. 下の最小起動例を使い、画面ごとに `createRuntime()` を一度だけ呼ぶ。エンジンの改変は不要。ゲーム側が入力、ルール、セーブ、素材、描画ループを担当する。
+2. まず箱だけを表示する。必要な機能は下表から選び、利用が決まった時点で `runtime.enable()` 内から動的に読み込む。機能名を渡すだけで起動する仕組みではない。
+3. 画面終了時はループを止め、非同期の破棄を待ってから `runtime.dispose()` を呼ぶ。途中で起動に失敗した場合も同様。端末やシーンだけを交換するときは `runtime.scope()` に所有させる。
+
+### 最小起動（Vite）
+
+次の依存を入れ、`index.html` に `<canvas></canvas><script type="module" src="/main.js"></script>` を置く。下の JavaScript を `main.js` に保存し、`npx vite` で起動する。
 
 Use Node.js 22+ and Vite. Install a reviewed commit from GitHub or a local
 tarball produced by `npm pack`. The package is private to prevent registry
@@ -54,6 +62,13 @@ function dispose() {
   cancelAnimationFrame(frame);
   runtime.dispose();
 }
+document.addEventListener("visibilitychange", () => {
+  last = undefined;
+  clock.reset();
+}, { signal: runtime.signal });
+window.addEventListener("pagehide", event => {
+  if (!event.persisted) dispose();
+}, { signal: runtime.signal });
 ```
 
 Call `dispose()` on unmount or failed startup. `runtime.enable(factory)`
@@ -73,6 +88,36 @@ worker scripts and chunks beside the build. For KTX2 copy the package's
 `application/wasm` and avoid external CDNs. For Vite development exclude
 the engine from dependency prebundling when resolving local Wasm URLs.
 Use `worker: { format: "es" }` in Vite for workers with dynamic imports.
+
+### 機能の選び方と公開サブパス
+
+例として物理を使うステージに入るときだけ、次の関数を呼ぶ。返されたワールドの `step(dt)` は上の `clock.advance` の固定更新内で呼ぶ。ステージを離れたら更新を止め、`runtime.release(world)` で早期解放できる。
+
+```js
+async function startPhysics() {
+  return runtime.enable(async () => {
+    const { createJoltWorld } = await import("racco-3d-engine/physics");
+    return createJoltWorld();
+  });
+}
+```
+
+各パスの先頭に `racco-3d-engine` を付ける。下の機能別サンプルにある静的 import は、その機能専用の遅延ロード先に置く。
+
+| パス | 使い始める API と役割 |
+| --- | --- |
+| ルート、`/runtime`、`/timing` | ルートの `selectRenderer`、`/runtime` の `createRuntime({ timing })`。時計は `runtime.clock` を使い、計測が必要なら `/timing` の `FrameTimeSampler` を使う |
+| `/core` | `await loadCore()` で ABI 2 を取得。`createSpatialIndex` の `attach(core)` で空間検索、`createCoreRenderPass(core)` で描画準備。直接作ったバッチは `core.release_batch(id)` で返す |
+| `/precompile`、`/pipeline` | `precompileScene` で事前準備。`createRenderPipeline(renderer, scene, camera)` → `await prepare("ultra")` → 毎描画で `render()`。終了時は `runtime.forget(pipeline)` 後に `await pipeline.dispose()` |
+| `/physics`、`/navigation` | `createJoltWorld`、`createNavigation(meshesOrBytes)` を await し、固定更新で各 `step(dt)` を呼ぶ。`/navigation/bake` の `bakeNavigation` は事前生成用 |
+| `/animation`、`/vfx` | `createAnimatedInstances` でキャラクターを生成。`await loadFlipbook(renderer, url)` でプールを作り、`play` と `update(dt, camera)` で再生 |
+| `/trs`、`/worker` | `loadCore({ packed: true })` と `trsView` を `createTRSBatch` に渡す。別スレッドを使う場合は親の `createWorkerSimulation` と子の `runSimulationWorker` を組み合わせる |
+| `/loaders`、`/decoder`、`/bvh` | `createAssetLoader` で圧縮モデルと KTX2、単独デコードは `MeshoptDecoder`、静的メッシュには `attachStaticBVH` |
+| `/batches`、`/assets`、`/chunks` | `createDetailBatch` で LOD、`createAssetCache` でメモリ予算、`createChunkStream` で周辺のロードと解放 |
+
+**未使用時の追加通信を 0 バイトに保つ。** 任意機能の一括 import、先読み、全機能の起動時初期化は禁止。ビルドに出力された別チャンクと実際の通信を区別し、最小画面の Network で未使用の Wasm・デコーダ・Worker が取得されないことを確認する。エンジンや Three.js の複製、独自のフォールバックや二重時計、外部 CDN、Wasm メモリの直接転送は避ける。
+
+`enable` は戻り値に `dispose` がある場合に所有権を引き取る。生の Wasm API や独自の解除処理には `runtime.defer` を使う。スコープの解放は同期的で、Promise の完了は待たない。TSL の描画には WebGPURenderer が必要。従来の WebGLRenderer に切り替わった場合の制限は下の Quality and precompilation を参照。
 
 ## Run the demo
 

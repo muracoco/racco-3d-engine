@@ -187,7 +187,7 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     // A camera can outlive its last pass. For example, an empty view
     // stops updating shadows while the light remains available for reuse.
     state.clearRenderList = (scene, camera) => {
-      renderer._renderLists.get(scene, camera).begin().finish();
+      renderer._renderLists.get(scene, camera, renderer.lighting).begin().finish();
     };
     // A light is reused across renderers. r181 caches its ShadowNode by
     // light alone. Disposing just shadow.map leaves the next WebGPU device
