@@ -8,6 +8,9 @@
   "exports": {
     ".": "./src/index.js",
     "./core": "./src/core.js",
+    "./batches": "./src/batches.js",
+    "./assets": "./src/assets.js",
+    "./chunks": "./src/chunks.js",
     "./src/*": "./src/*",
     "./native/*": "./native/*",
     "./wasm/*": "./wasm/*",

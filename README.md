@@ -172,3 +172,30 @@ and full crowds return null. Rejected moves return false and keep the previous
 target. Use `agent.dispose()` for individual removal and `nav.dispose()` to
 release all agents, the crowd and its query, and the navmesh. Source meshes
 remain owned by the caller.
+
+## Large scenes (optional imports)
+
+- `racco-3d-engine/batches` exports `createDetailBatch({ material, maxInstances,
+  maxVertices, maxIndices, nearRadius, pixelError, hysteresis })`. Add its
+  `mesh` to the scene. Call `add(geometry, matrix, { reduced, error })` for an
+  instance ID, then `setMatrix(id, matrix)`, `update(camera, cssHeight)` per
+  frame and `remove(id)` when done. Use compatible Three BatchedMesh layouts
+  and budget both shapes. LOD uses the same object-space error and thresholds
+  as createRangeDetail. Batch disposal leaves source assets with the caller.
+- `racco-3d-engine/assets` exports `createAssetCache({ budget, onPressure })`.
+  Call `acquire(key, create, estimate?)` with a synchronous factory for a ready
+  texture or geometry. Use one stable key per shared resource. Each lease
+  exposes `asset` and `release()`. The cache owns disposal. Its `bytes` counts
+  estimated buffer and texture bytes, excluding driver overhead. Supply a
+  custom size function for other layouts. Pressure reports `{ bytes, budget }`
+  after idle eviction. Cache disposal defers active assets until last release.
+- `racco-3d-engine/chunks` exports `createChunkStream({ root, size, loadRadius,
+  unloadRadius, load, onError })`. Call `update(worldX, worldZ)` as the viewer
+  moves. Radii are integer cell counts with unloadRadius greater than loadRadius.
+  Async `load(cellX, cellZ, signal)` returns `{ object, dispose }` in cell-local
+  coordinates. Forward the signal to fetch and release leases in dispose.
+  Call `stream.dispose()` on exit.
+- `await attachStaticBVH(mesh, { worker: true, signal })` builds off-thread
+  from copied buffers. Keep the geometry stable until completion. Abort or
+  dispose the geometry to discard a pending result. Call the returned handle's
+  `dispose()` to detach. Omit options for the original main-thread path.
