@@ -1,7 +1,7 @@
 import { InstancedBufferAttribute, InstancedMesh, DynamicDrawUsage } from "three";
 import { updateInstancePrefix } from "./instance-updates.js";
 
-// ABI 1 owns the matrix storage for the lifetime of the Wasm instance.
+// A binding owns its view until the batch is released.
 export function bindInstanceBatch(core, batchId, geometry, material) {
   const capacity = core.render_capacity(batchId);
   if (!Number.isInteger(batchId) || batchId < 0 || batchId >= 64 || !capacity)

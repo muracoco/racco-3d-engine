@@ -12,7 +12,7 @@ const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
 const crowd = new URLSearchParams(location.search).get("demo") === "crowd";
 const fps = document.querySelector("#fps");
-let simulation, frames = 0, since;
+let alpha = 1, simulation, frames = 0, since;
 const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
 const scene = new GL.Scene();
 const camera = new GL.PerspectiveCamera(40, 16/9, .1, 100);
@@ -46,7 +46,7 @@ function resize() {
   if (paused) draw();
 }
 function draw() {
-  simulation.sync();
+  simulation.sync(alpha);
   renderer.racco?.beginFrame();
   renderer.render(scene, camera);
 }
@@ -57,7 +57,7 @@ function fail(error) {
 }
 function frame(now) {
   try {
-    if (!paused && last !== undefined) clock.advance((now-last)/1000, simulation.step);
+    if (!paused && last !== undefined) alpha = clock.advance((now-last)/1000, simulation.step);
     last=now; draw();
     if (orbits) {
       since ??= now;

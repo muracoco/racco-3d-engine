@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { PerspectiveCamera } from "three";
+import { loadCore, createCoreRenderPass } from "racco-3d-engine/core";
+
+test("visible rows interpolate independently of live XZ queries and batch reuse", async () => {
+  const core = await loadCore({ fetcher: async url => new Response(await readFile(url)) });
+  const prepare = createCoreRenderPass(core);
+  const camera = new PerspectiveCamera(90, 1, .1, 100);
+  const b = core.create_batch(2);
+  const far = core.spawn(b, -500, 0, 500, 1);
+  const id = core.spawn(b, 0, 0, -5, 1);
+  core.world_step();
+  core.set_transform(id, 2,0,-5, 0,0,1,0, 3,1,1, false);
+  prepare(.5, camera);
+  const m = new Float32Array(core.memory.buffer, core.render_matrices(b), 16);
+  assert.equal(m[12], 1);
+  assert.ok(Math.abs(m[1]-2) < 1e-5);
+  assert.equal(core.render_count(b), 1);
+  assert.equal(new Uint32Array(core.memory.buffer, core.render_ids(b), 1)[0], id);
+  assert.equal(core.query_nearby(-500,500,1,2), 1);
+  assert.equal(new Uint32Array(core.memory.buffer, core.neighbor_ids(), 1)[0], far);
+  camera.position.set(-500,0,505);
+  prepare(1, camera);
+  assert.equal(m[12], -500);
+  core.release_batch(b);
+  assert.equal(core.create_batch(2), b);
+  assert.ok(core.spawn(b, 0,0,0, 1));
+  assert.equal(core.destroy(far), 0);
+  assert.throws(() => core.memory.grow(1), RangeError);
+});

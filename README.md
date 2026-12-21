@@ -23,8 +23,29 @@ npm run build  # static demo in dist/
 ## Orbital currents
 
 Choose **10,000 instances** in the starter or open `/?demo=orbits`.
-The optional demo loads `wasm/core.wasm` and shows FPS for three moving batches.
+The demo uses `racco-3d-engine/core` (ABI 2). `await loadCore()` fetches only
+the supported binary (SIMD128 or scalar, 4 MiB fixed memory). Use
+`loadCore({ simd: false })` to force scalar. Both support 64 batches and
+16,384 slots. See `orbits.js` for batch movement and Three.js binding.
+
+1. Reserve a contiguous range with `create_batch(capacity)` (-1 on failure).
+   Call `spawn(batch, x, y, z, radius)` with an origin-centered local sphere.
+   Store the generation ID (0 on failure). Use `destroy(id)` to remove it.
+2. Begin each fixed tick with `world_step()`, then call
+   `set_transform(id,x,y,z,qx,qy,qz,qw,sx,sy,sz,teleport)`. Pass true to
+   reset interpolation. For bulk movement `transform_positions(batch, ...affine)`
+   takes three rows of four numbers. Unchanged entities need no writes.
+3. Create `const prepare = createCoreRenderPass(core)` once. Call
+   `prepare(alpha, camera)` before binding sync each frame. Omit the camera
+   for unculled drawing. Use identity mesh transforms. The first
+   `render_count(batch)` uint32s at `render_ids(batch)` map visible rows
+   to IDs. XZ queries include hidden entities and use current simulation state.
+4. Detach the mesh and discard bindings before `release_batch(batch)`.
+   The batch number and memory range may be reused. Old entity IDs stay invalid.
+
 Add `&renderer=webgl2` to force WebGL2. The original grid remains independent.
+
+### Legacy core.wasm (ABI 1)
 
 Core ABI 1 reserves 3 MiB with no growth. One instance holds up to 64 batches
 and 16,384 total slots. Call `create_batch(capacity)` once per batch (-1 on
