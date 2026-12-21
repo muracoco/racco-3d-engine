@@ -11,6 +11,8 @@
     "./batches": "./src/batches.js",
     "./assets": "./src/assets.js",
     "./chunks": "./src/chunks.js",
+    "./pipeline": "./src/pipeline.js",
+    "./precompile": "./src/precompile.js",
     "./src/*": "./src/*",
     "./native/*": "./native/*",
     "./wasm/*": "./wasm/*",

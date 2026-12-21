@@ -7,6 +7,7 @@ const status = document.querySelector("#status");
 const pause = document.querySelector("#pause");
 const initial = document.querySelector("canvas");
 const forceGL = new URLSearchParams(location.search).get("renderer") === "webgl2";
+const pipeline = new URLSearchParams(location.search).get("demo") === "pipeline";
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
@@ -48,7 +49,8 @@ function resize() {
 function draw() {
   simulation.sync(alpha);
   renderer.racco?.beginFrame();
-  renderer.render(scene, camera);
+  if (simulation.render) simulation.render();
+  else renderer.render(scene, camera);
 }
 function fail(error) {
   if (raf) cancelAnimationFrame(raf);
@@ -73,6 +75,12 @@ function frame(now) {
 }
 function restoreGL() {
   if (!renderer?.backend?.isWebGPUBackend) return;
+  if (pipeline) {
+    const url = new URL(location.href);
+    url.searchParams.set("renderer", "webgl2");
+    location.replace(url);
+    return;
+  }
   const old=renderer, next=old.domElement.cloneNode(false);
   try {
     renderer=webgl(next,"WebGPU device lost");
@@ -94,7 +102,13 @@ function setPause(value) {
 }
 async function start() {
   try {
-    if (orbits) {
+    if (pipeline) {
+      document.title = document.querySelector("h1").textContent = "Horizon light";
+      document.querySelector("p").textContent = "Switch quality · Emissive bloom · Two shadow cascades";
+      const links = document.querySelectorAll("nav a");
+      links[0].href = "?demo=pipeline&renderer=webgl2";
+      links[1].href = "?demo=pipeline";
+    } else if (orbits) {
       document.title = document.querySelector("h1").textContent = "Orbital currents";
       document.querySelector("p").textContent = "10,000 instances · 3 batches · C++ / Wasm";
       initial.setAttribute("aria-label", "Three orbiting bands of orange, turquoise and violet particles");
@@ -141,14 +155,22 @@ async function start() {
       simulation = createCube();
     }
     renderer = await selectRenderer(initial, {
-      createWebGL:webgl, disabledReason:"forced",
+      createWebGL: pipeline ? async canvas => {
+        const { WebGPURenderer } = await import("three/webgpu");
+        const gl = new WebGPURenderer({ canvas, forceWebGL: true });
+        await gl.init();
+        status.textContent = "WebGL2 (TSL)";
+        return gl;
+      } : webgl, disabledReason:"forced",
       createWebGPU:forceGL?undefined:async (canvas, adapter) => {
         const THREE=await import("three/webgpu");
         return createWebGPURenderer(THREE, canvas, adapter, {onFailure:restoreGL});
       }
     });
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
-    if (terrain) {
+    if (pipeline) {
+      simulation = await (await import("./pipeline.js")).createPipelineDemo(scene, camera, renderer, draw);
+    } else if (terrain) {
       simulation = await (await import("./terrain.js")).createTerrain(scene, camera, renderer);
     }
     pause.disabled=false;
