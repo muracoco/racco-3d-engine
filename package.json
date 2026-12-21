@@ -7,6 +7,8 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./runtime": "./src/runtime.js",
+    "./decoder": "./src/decoder.js",
     "./core": "./src/core.js",
     "./batches": "./src/batches.js",
     "./assets": "./src/assets.js",

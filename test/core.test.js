@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { createFixedStepClock } from "../src/timing.js";
 import { selectRenderer } from "../src/renderer.js";
-import { instantiateWasm } from "../src/wasm.js";
-import { createSweptGrid } from "../src/wasm-grid.js";
+import { loadCore, createSpatialIndex } from "racco-3d-engine/core";
+import { createRuntime } from "racco-3d-engine/runtime";
 
 test("every engine module imports outside the homepage", async () => {
   const root=new URL("../src/", import.meta.url);
@@ -39,12 +39,20 @@ test("WebGPU swaps canvas only after its resources are ready",async()=>{
   assert.equal(result.backend,backend);
   assert.deepEqual(hits,[["prepare"],["swap",next]]);
 });
-test("browser-independent WASM grid returns nearby records",async()=>{
-  const bytes=await readFile(new URL("../wasm/grid.wasm",import.meta.url));
-  const api=await instantiateWasm("grid.wasm",{fetcher:async()=>new Response(bytes)});
-  const grid=createSweptGrid(api,{cellSize:2});
-  const item={position:{x:1,z:1},radius:.1};
-  const far={position:{x:30,z:30},radius:.1};
-  assert.equal(grid.prepare([item,far],[{position:{x:1,z:1},radius:.1}]),true);
-  assert.deepEqual(grid.query(0),[item]);
+test("runtime scopes release spatial batches and late features", async () => {
+  const app = createRuntime();
+  const api = await loadCore({ fetcher: async url => new Response(await readFile(url)) });
+  const index = app.own(createSpatialIndex({ capacity: 2, cellSize: 2 }));
+  index.attach(api);
+  const item = { previousPosition: { x: 100, z: 1 }, position: { x: 108, z: 1 }, radius: .1 };
+  const far = { position: { x: 30, z: 30 } };
+  assert.ok(index.rebuild([item, far]));
+  assert.deepEqual(index.query({x:104,z:-2}, {x:104,z:3}), [item]);
+  const child = app.scope();
+  let released = 0;
+  const late = app.enable(async () => ({ dispose() { released++; } }), child);
+  app.dispose();
+  await assert.rejects(late, { name: "AbortError" });
+  assert.equal(released, 1);
+  assert.equal(api.render_capacity(0), 0);
 });

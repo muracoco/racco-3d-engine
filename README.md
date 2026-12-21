@@ -1,6 +1,8 @@
 # Racco 3D Engine 2.0
 
-Build Three.js sites and games with independent browser, Wasm and rendering modules.
+Use one Racco 3D Engine runtime per mounted site view or game. The runtime
+owns initialization, fixed updates when requested, and teardown. Enable only
+the features the view needs. Keep input, artwork, rules and saves in the app.
 The examples use local assets and run without site files or credentials.
 
 ## Start a project
@@ -14,26 +16,29 @@ npm install ./racco-3d-engine-2.0.0.tgz three@0.187.0
 npm install -D vite@6
 ```
 
-Start with a canvas in HTML and a module script. This minimal entry only
-imports rendering selection and timing. Add other subpaths as needed.
+Start with a canvas and a module script. Use the same runtime for renderer
+selection, clock and resource ownership. Pass a factory to `enable()` only
+when the feature is needed. Put its dynamic import inside that factory so
+unused features issue no network requests.
 
 ```js
 import * as T from "three";
 import { selectRenderer, createWebGPURenderer } from "racco-3d-engine";
-import { createFixedStepClock } from "racco-3d-engine/timing";
+import { createRuntime } from "racco-3d-engine/runtime";
 
-const renderer = await selectRenderer(document.querySelector("canvas"), {
+const runtime = createRuntime({ timing: { step: 1/120, maxCatchUp: .05 } });
+const renderer = await runtime.enable(() => selectRenderer(document.querySelector("canvas"), {
   createWebGL: canvas => new T.WebGLRenderer({ canvas }),
   createWebGPU: async (canvas, adapter) =>
     createWebGPURenderer(await import("three/webgpu"), canvas, adapter)
-});
+}));
 renderer.setSize(640, 360);
 const scene = new T.Scene();
 const camera = new T.PerspectiveCamera(45, 16/9, .1, 100);
 camera.position.z = 4;
-const box = new T.Mesh(new T.BoxGeometry(), new T.MeshNormalMaterial());
+const box = new T.Mesh(runtime.own(new T.BoxGeometry()), runtime.own(new T.MeshNormalMaterial()));
 scene.add(box);
-const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
+const { clock } = runtime;
 let last, frame;
 function draw(now) {
   const alpha = clock.advance(last == null ? 0 : (now-last)/1000, dt => {
@@ -47,13 +52,18 @@ function draw(now) {
 frame = requestAnimationFrame(draw);
 function dispose() {
   cancelAnimationFrame(frame);
-  box.geometry.dispose();
-  box.material.dispose();
-  renderer.dispose();
+  runtime.dispose();
 }
 ```
 
-Call `dispose()` on unmount. On pause or tab changes reset the clock and
+Call `dispose()` on unmount or failed startup. `runtime.enable(factory)`
+passes an AbortSignal to the factory, adopts disposable results and releases
+late arrivals after shutdown. Use `runtime.scope()` for a replaceable device
+or scene and pass that scope as the second argument to `enable`. Register
+synchronous resources with `own` and callbacks with `defer`. Never adopt
+borrowed cache entries. Static views can omit `timing`.
+
+On pause or tab changes reset the clock and
 `last`. Use the returned alpha for fixed-step interpolation. A component
 keeping a canvas reference should read `renderer.domElement` after selection.
 
@@ -76,7 +86,7 @@ npm run dev
 Open the address printed by Vite. The demo shows the chosen renderer and offers a forced WebGL2 mode for comparison. It tries native WebGPU first and falls back to WebGL2 if initialization fails. The cube also has a pause control and starts paused when reduced motion is preferred.
 
 ```sh
-npm test       # module imports, clock, renderer selection and real WASM grid
+npm test       # module imports, clock, renderer selection and real Wasm spatial queries
 npm run build  # static demo in dist/
 ```
 
@@ -103,22 +113,9 @@ the supported binary (SIMD128 or scalar, 4 MiB fixed memory). Use
 4. Detach the mesh and discard bindings before `release_batch(batch)`.
    The batch number and memory range may be reused. Old entity IDs stay invalid.
 
-Add `&renderer=webgl2` to force WebGL2. The original grid remains independent.
+Add `&renderer=webgl2` to force WebGL2.
 
-### Legacy core.wasm (ABI 1)
-
-Core ABI 1 reserves 3 MiB with no growth. One instance holds up to 64 batches
-and 16,384 total slots. Call `create_batch(capacity)` once per batch (-1 on
-failure). Use `spawn(batchId, x, y, z, vx, vy, vz, angularY)` with units per
-second and orbital radians per second around the Y axis. Keep the returned
-opaque ID (0 on failure) for `destroy(id)`. Draw indices can change on removal.
-Batch reservations last until the Wasm instance is discarded.
-
-Bind each batch with `bindInstanceBatch(core, batchId, geometry, material)`.
-Run `world_step(dt)` on fixed ticks, then `world_prepare_render()` once per
-frame and `sync()` on each binding before rendering. The latest translation
-matrices are read directly from Wasm memory. GPU uploads still occur.
-Frustum culling is disabled for these meshes.
+### Spatial queries in the v2 core
 
 Call `query_nearby(x, z, radius, limit)` for the number of live points inside
 an inclusive XZ circle across all batches. The grid rebuilds on the first
@@ -131,20 +128,27 @@ The binary is included. To rebuild it, install Clang and wasm-ld (tested with
 LLVM 19) on PATH and run `node native/build-core.mjs`. Set CXX to select a
 versioned compiler such as `clang++-19`.
 
-## Compatibility and migration
+For application-owned records, let one spatial core serve multiple batches.
+Reserve a separate batch per index. Its coordinates are **cell units**.
+Keep these proxy batches out of worlds queried in metres.
 
-- `src/timing.js`: fixed-step updates and frame-time sampling.
-- `src/spatial-hash.js`, `src/wasm-grid.js`: spatial candidates in JavaScript or WebAssembly.
-- `src/readiness.js`, `src/scene-pool.js`: preload queues, resource reuse and cleanup.
-- `src/renderer.js`, `src/webgpu/`: WebGPU setup, fallback, resource lifetime and optional rendering helpers.
-- `native/`: C++ spatial kernels. `wasm/grid.wasm` contains only the grid kernel, not the Shooter engine.
+```js
+const { loadCore, createSpatialIndex } = await import("racco-3d-engine/core");
+const core = await runtime.enable(() => loadCore());
+const index = runtime.own(createSpatialIndex({ capacity: 1024, cellSize: 2 }));
+index.attach(core);
+index.rebuild([{ position: { x: 101, z: 0 }, radius: .25 }]);
+const hits = index.query({ x: 99, z: 0 }, { x: 103, z: 0 }, .1);
+```
 
-Keep existing ABI 1 callers on the original binary. For new code migrate
-a batch at a time to `loadCore()`, replace angular velocity with application
-logic and call the render pass before reading visible rows. ABI 2 IDs and
-views belong to that instance only. Shooter still uses `grid.wasm`,
-`wasm-grid.js` and `spatial-hash.js`. The site's decoder fallback and native
-build tools are also supported. None of these require a fetch in a new app.
+The default accessors read `position`, optional `previousPosition` and
+`radius`. Supply `position`, `previous`, `radius` and `include` callbacks for
+other layouts. Results are borrowed until the next query or rebuild.
+Insertion order is stable. Set `cellOrder: true` for first common X/Z cell
+order. The application still performs exact contact tests. Before attachment
+or when capacity is exceeded, `rebuild` returns false and queries scan the
+same bounds without dropping candidates. Dispose the index to release its
+batch. Rebuilding only changes live entries and reuses their IDs.
 
 ## Limits
 
@@ -157,7 +161,9 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for reused code and attributio
 Open `/?demo=terrain` to trace the height of a generated meshopt-compressed
 GLB with an embedded KTX2 grid texture. Vite serves and copies the Basis
 transcoder from `public/basis/`. Keep that directory beside the deployed
-index page or pass a local `basisPath` ending in a slash.
+index page or pass a local `basisPath` ending in a slash. For custom streams
+load `MeshoptDecoder` from `racco-3d-engine/decoder` on demand and await
+`MeshoptDecoder.ready`. Use the host’s static presentation if Wasm is unavailable.
 
 ```js
 import { createAssetLoader } from "racco-3d-engine/loaders";
@@ -182,7 +188,7 @@ The caller owns the loaded geometry, materials and textures.
 
 Open `/?demo=physics` and use **Drop again** to replace the moving bodies.
 The official single-thread Jolt module and local Wasm load on first use.
-The simulation is independent of `core.wasm`.
+The simulation runs independently of the optional spatial core.
 
 ```js
 import { createJoltWorld } from "racco-3d-engine/physics";

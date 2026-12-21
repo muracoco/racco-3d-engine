@@ -119,7 +119,7 @@ export async function createAssetLoader(renderer, { basisPath = "./basis/" } = {
   const [{ GLTFLoader }, { KTX2Loader }, { MeshoptDecoder }] = await Promise.all([
     import("three/addons/loaders/GLTFLoader.js"),
     import("three/addons/loaders/KTX2Loader.js"),
-    import("meshoptimizer/decoder")
+    import("./decoder.js")
   ]);
   if (renderer.isWebGPURenderer) await renderer.init();
   const { DataTexture, RGBAFormat } = await import("three");

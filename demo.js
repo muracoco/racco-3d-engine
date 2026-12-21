@@ -1,7 +1,7 @@
 import * as GL from "three";
 import { selectRenderer } from "./src/renderer.js";
 import { createWebGPURenderer } from "./src/webgpu/device.js";
-import { createFixedStepClock } from "./src/timing.js";
+import { createRuntime } from "./src/runtime.js";
 
 const status = document.querySelector("#status");
 const pause = document.querySelector("#pause");
@@ -19,7 +19,8 @@ const physics = new URLSearchParams(location.search).get("demo") === "physics";
 const crowd = new URLSearchParams(location.search).get("demo") === "crowd";
 const fps = document.querySelector("#fps");
 let alpha = 1, simulation, frames = 0, since;
-const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
+const runtime = createRuntime({ timing: { step: 1/120, maxCatchUp: .05 } });
+const { clock } = runtime;
 const scene = new GL.Scene();
 const camera = new GL.PerspectiveCamera(40, 16/9, .1, 100);
 camera.position.set(3, 2.5, 4.5);
@@ -88,9 +89,9 @@ function restoreGL() {
   }
   const old=renderer, next=old.domElement.cloneNode(false);
   try {
-    renderer=webgl(next,"WebGPU device lost");
+    renderer=runtime.own(webgl(next,"WebGPU device lost"));
     old.domElement.replaceWith(next);
-    old.dispose();
+    runtime.release(old);
     resize();
   } catch(error) { fail(error); }
 }
@@ -160,7 +161,7 @@ async function start() {
     } else {
       simulation = createCube();
     }
-    renderer = await selectRenderer(initial, {
+    renderer = await runtime.enable(() => selectRenderer(initial, {
       createWebGL: nodeDemo ? async canvas => {
         const { WebGPURenderer } = await import("three/webgpu");
         const gl = new WebGPURenderer({ canvas, forceWebGL: true });
@@ -172,7 +173,7 @@ async function start() {
         const THREE=await import("three/webgpu");
         return createWebGPURenderer(THREE, canvas, adapter, {onFailure:restoreGL});
       }
-    });
+    }));
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
     if (transfer) {
       simulation = await (await import("./transfer.js")).createTransfer(scene, camera, renderer);
@@ -185,6 +186,12 @@ async function start() {
     } else if (terrain) {
       simulation = await (await import("./terrain.js")).createTerrain(scene, camera, renderer);
     }
+    addEventListener("pagehide", event => {
+      if (event.persisted) return;
+      cancelAnimationFrame(raf);
+      removeEventListener("resize", resize);
+      runtime.dispose();
+    });
     pause.disabled=false;
     pause.onclick=()=>setPause(!paused);
     addEventListener("resize",resize);

@@ -16,7 +16,6 @@ function build(name, source, mib, exports, flags = []) {
   chmodSync(new URL(output, import.meta.url), 0o644);
 }
 
-build("core", "core.cpp", 3, symbols);
 const extended = [...symbols, "release_batch", "render_ids", "frustum_planes",
   "set_transform", "transform_positions"];
 build("core-v2", "core-v2.cpp", 4, extended);

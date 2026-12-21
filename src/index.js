@@ -1,3 +1,4 @@
+export * from "./runtime.js";
 export * from "./timing.js";
 export * from "./renderer.js";
 export * from "./webgpu/device.js";
@@ -5,8 +6,6 @@ export * from "./viewport.js";
 export * from "./readiness.js";
 export * from "./scene-pool.js";
 export * from "./wasm.js";
-export * from "./wasm-grid.js";
-export * from "./spatial-hash.js";
 export * from "./geometry.js";
 export * from "./instance-bridge.js";
 export * from "./instance-updates.js";
