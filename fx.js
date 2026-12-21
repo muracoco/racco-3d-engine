@@ -8,7 +8,37 @@ function knot(p, q) {
   });
 }
 
+async function optics(name, options) {
+  const { fixture } = await import("./examples/fx-lights.js");
+  const rig = fixture(options, name);
+  let fx, local;
+  if (name === "starglow") {
+    const { createStarglow } = await import("./src/fx/starglow.js");
+    fx = createStarglow({ ...options, length: .36, intensity: 1.5, rotation: .16,
+      directions: [1, .4, .7, .4, 1, .4, .7, .4] });
+    local = options.owner.own(createStarglow({ ...options, scene: rig.stage, mode: "local", length: .54,
+      directions: [1, .72, .7, 1, .72, .7], color: 0xffc377 }));
+  } else if (name === "shine") {
+    const { createShine } = await import("./src/fx/shine.js");
+    fx = createShine({ ...options, source: rig.sun, intensity: 4, length: .88 });
+  } else {
+    const { createLux } = await import("./src/fx/lux.js");
+    fx = createLux({ ...options, light: rig.light, intensity: .28, noise: .52, falloff: 1.25 });
+  }
+  return {
+    ...fx,
+    update(dt) {
+      rig.move(fx.time.value + dt);
+      local?.update(dt);
+      fx.update(dt);
+    }
+  };
+}
+
 const studies = {
+  starglow: options => optics("starglow", options),
+  shine: options => optics("shine", options),
+  lux: options => optics("lux", options),
   tao: async options => {
     const { createTao } = await import("./src/fx/tao.js");
     return createTao({ ...options, points: knot(2,3), loop: true, segments: 240, section: "polygon",
@@ -83,9 +113,11 @@ export async function createShowcase({ scene, camera, renderer, runtime }) {
   camera.position.set(1.5, 1, 6.4);
   camera.lookAt(0, 0, 0);
   renderer.domElement.setAttribute("aria-label", name + " • real-time 3D");
-  const effect = await runtime.enable(() => studies[name]({ scene, camera, renderer, quality }));
+  const owner = runtime.scope();
+  const effect = await runtime.enable(() => studies[name]({ scene, camera, renderer, quality, owner }), owner);
   let elapsed = 0;
   return {
+    render: effect.render,
     step(dt) { elapsed += dt; },
     sync() {
       if (effect.forces?.length) effect.forces[0].position.value.x = 1.55*Math.sin(effect.time.value);
@@ -93,6 +125,7 @@ export async function createShowcase({ scene, camera, renderer, runtime }) {
       elapsed = 0;
     },
     dispose() {
+      owner.dispose();
       scene.remove(key, fill);
       key.dispose();
       fill.dispose();
