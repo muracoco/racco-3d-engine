@@ -11,7 +11,14 @@ struct Slot {
 };
 static Batch batches[MaxBatches];
 static Slot slots[N];
-static float matrices[N][16], planes[6][4];
+static float planes[6][4];
+#ifdef RACCO_PACKED
+struct Output { float x,y,z; short qx,qy,qz,qw; float sx,sy,sz; };
+static_assert(sizeof(Output)==32);
+#else
+using Output = float[16];
+#endif
+static Output transforms[N];
 static unsigned rows[N], neighbors[N];
 static unsigned short heads[N], links[N];
 static bool gridDirty = true;
@@ -55,6 +62,14 @@ static Quat interpolate(Quat a, Quat b, float t) {
     return normalize({a.x*u+b.x*t,a.y*u+b.y*t,a.z*u+b.z*t,a.w*u+b.w*t});
 #endif
 }
+#ifdef RACCO_PACKED
+static short snorm(float v) {
+    return short(__builtin_nearbyintf((v < -1 ? -1 : v > 1 ? 1 : v)*32767));
+}
+static void compose(Output& m, float x,float y,float z, Quat q,float sx,float sy,float sz) {
+    m={x,y,z,snorm(q.x),snorm(q.y),snorm(q.z),snorm(q.w),sx,sy,sz};
+}
+#else
 static void compose(float* m, float x,float y,float z, Quat q,float sx,float sy,float sz) {
     float a=q.x,b=q.y,c=q.z,d=q.w;
     m[0]=(1-2*(b*b+c*c))*sx; m[1]=2*(a*b+c*d)*sx; m[2]=2*(a*c-b*d)*sx;
@@ -62,6 +77,7 @@ static void compose(float* m, float x,float y,float z, Quat q,float sx,float sy,
     m[8]=2*(a*c+b*d)*sz; m[9]=2*(b*c-a*d)*sz; m[10]=(1-2*(a*a+b*b))*sz;
     m[12]=x; m[13]=y; m[14]=z; m[15]=1;
 }
+#endif
 static bool visible(float x,float y,float z,float r) {
     for (auto& p : planes)
         if (p[0]*x+p[1]*y+p[2]*z+p[3] < -r) return false;
@@ -123,7 +139,11 @@ int create_batch(unsigned capacity) {
 }
 unsigned render_capacity(unsigned b) { return b<MaxBatches ? batches[b].capacity : 0; }
 unsigned render_count(unsigned b) { return b<MaxBatches ? batches[b].visible : 0; }
-float* render_matrices(unsigned b) { return render_capacity(b) ? matrices[batches[b].base] : nullptr; }
+#ifdef RACCO_PACKED
+Output* render_trs(unsigned b) { return render_capacity(b) ? transforms+batches[b].base : nullptr; }
+#else
+float* render_matrices(unsigned b) { return render_capacity(b) ? transforms[batches[b].base] : nullptr; }
+#endif
 unsigned* render_ids(unsigned b) { return render_capacity(b) ? rows+batches[b].base : nullptr; }
 float* frustum_planes() { return planes[0]; }
 
@@ -218,7 +238,7 @@ void world_prepare_render(float alpha,bool cull) {
             unsigned row=b.base+b.visible++;
             if (!s.moving && !s.dirty && rows[row]==handle(i)) continue;
             rows[row]=handle(i);
-            compose(matrices[row],x,y,z,s.moving ? interpolate(p.q,q.q,t) : q.q,sx,sy,sz);
+            compose(transforms[row],x,y,z,s.moving ? interpolate(p.q,q.q,t) : q.q,sx,sy,sz);
             s.dirty=false;
         }
     }

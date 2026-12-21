@@ -1,8 +1,68 @@
-# Racco 3D Engine
+# Racco 3D Engine 2.0
 
-A small browser 3D starter for developers working with AI coding tools. It adds reusable runtime utilities to Three.js; it does not replace Three.js or provide a complete game engine.
+Build Three.js sites and games with independent browser, Wasm and rendering modules.
+The examples use local assets and run without site files or credentials.
 
-The code comes from two scenes on the Racco Legends site: the Shell Cove on the home page and Playground, and the Racco Labyrinth Shooter. The standalone demo uses a generated cube and grid, not the original game's models, audio, or stage logic.
+## Start a project
+
+Use Node.js 22+ and Vite. Install a reviewed commit from GitHub or a local
+tarball produced by `npm pack`. The package is private to prevent registry
+publication. Pin the same Three.js version in the app to share one module graph.
+
+```sh
+npm install ./racco-3d-engine-2.0.0.tgz three@0.187.0
+npm install -D vite@6
+```
+
+Start with a canvas in HTML and a module script. This minimal entry only
+imports rendering selection and timing. Add other subpaths as needed.
+
+```js
+import * as T from "three";
+import { selectRenderer, createWebGPURenderer } from "racco-3d-engine";
+import { createFixedStepClock } from "racco-3d-engine/timing";
+
+const renderer = await selectRenderer(document.querySelector("canvas"), {
+  createWebGL: canvas => new T.WebGLRenderer({ canvas }),
+  createWebGPU: async (canvas, adapter) =>
+    createWebGPURenderer(await import("three/webgpu"), canvas, adapter)
+});
+renderer.setSize(640, 360);
+const scene = new T.Scene();
+const camera = new T.PerspectiveCamera(45, 16/9, .1, 100);
+camera.position.z = 4;
+const box = new T.Mesh(new T.BoxGeometry(), new T.MeshNormalMaterial());
+scene.add(box);
+const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
+let last, frame;
+function draw(now) {
+  const alpha = clock.advance(last == null ? 0 : (now-last)/1000, dt => {
+    box.rotation.y += dt;
+  });
+  last = now;
+  renderer.racco?.beginFrame();
+  renderer.render(scene, camera);
+  frame = requestAnimationFrame(draw);
+}
+frame = requestAnimationFrame(draw);
+function dispose() {
+  cancelAnimationFrame(frame);
+  box.geometry.dispose();
+  box.material.dispose();
+  renderer.dispose();
+}
+```
+
+Call `dispose()` on unmount. On pause or tab changes reset the clock and
+`last`. Use the returned alpha for fixed-step interpolation. A component
+keeping a canvas reference should read `renderer.domElement` after selection.
+
+Serve via HTTP on localhost or HTTPS in production. Keep generated Wasm,
+worker scripts and chunks beside the build. For KTX2 copy the package's
+`public/basis` into the app's public directory. Serve .wasm as
+`application/wasm` and avoid external CDNs. For Vite development exclude
+the engine from dependency prebundling when resolving local Wasm URLs.
+Use `worker: { format: "es" }` in Vite for workers with dynamic imports.
 
 ## Run the demo
 
@@ -71,7 +131,7 @@ The binary is included. To rebuild it, install Clang and wasm-ld (tested with
 LLVM 19) on PATH and run `node native/build-core.mjs`. Set CXX to select a
 versioned compiler such as `clang++-19`.
 
-## Reuse the parts you need
+## Compatibility and migration
 
 - `src/timing.js`: fixed-step updates and frame-time sampling.
 - `src/spatial-hash.js`, `src/wasm-grid.js`: spatial candidates in JavaScript or WebAssembly.
@@ -79,9 +139,12 @@ versioned compiler such as `clang++-19`.
 - `src/renderer.js`, `src/webgpu/`: WebGPU setup, fallback, resource lifetime and optional rendering helpers.
 - `native/`: C++ spatial kernels. `wasm/grid.wasm` contains only the grid kernel, not the Shooter engine.
 
-### An example prompt for your coding assistant
-
-> Use `demo.js` as the entry point for a small interactive scene. Put scene rules and input outside `src/`. Keep the fixed-step clock, the WebGL2 fallback, and the visible renderer status. Use procedural geometry, run the tests, and report which backend you actually verified.
+Keep existing ABI 1 callers on the original binary. For new code migrate
+a batch at a time to `loadCore()`, replace angular velocity with application
+logic and call the render pass before reading visible rows. ABI 2 IDs and
+views belong to that instance only. Shooter still uses `grid.wasm`,
+`wasm-grid.js` and `spatial-hash.js`. The site's decoder fallback and native
+build tools are also supported. None of these require a fetch in a new app.
 
 ## Limits
 
@@ -97,8 +160,8 @@ transcoder from `public/basis/`. Keep that directory beside the deployed
 index page or pass a local `basisPath` ending in a slash.
 
 ```js
-import { createAssetLoader } from "./src/mesh-library.js";
-import { attachStaticBVH } from "./src/bvh.js";
+import { createAssetLoader } from "racco-3d-engine/loaders";
+import { attachStaticBVH } from "racco-3d-engine/bvh";
 
 const loader = await createAssetLoader(renderer);
 const gltf = await loader.loadGLTF(url).finally(() => loader.dispose());
@@ -122,8 +185,8 @@ The official single-thread Jolt module and local Wasm load on first use.
 The simulation is independent of `core.wasm`.
 
 ```js
-import { createJoltWorld } from "./src/physics/jolt.js";
-import { createFixedStepClock } from "./src/timing.js";
+import { createJoltWorld } from "racco-3d-engine/physics";
+import { createFixedStepClock } from "racco-3d-engine/timing";
 
 const world = await createJoltWorld();
 const clock = createFixedStepClock({ step: 1/120, maxCatchUp: .05 });
@@ -152,7 +215,7 @@ shows one agent's planned path. The official wasm-compat bundle includes the
 Wasm binary and loads locally on the first navigation request.
 
 ```js
-import { createNavigation } from "./src/navigation/detour.js";
+import { createNavigation } from "racco-3d-engine/navigation";
 
 const nav = await createNavigation([floor, ...walls]);
 const route = nav.path(start, goal);
@@ -199,3 +262,124 @@ remain owned by the caller.
   from copied buffers. Keep the geometry stable until completion. Abort or
   dispose the geometry to discard a pending result. Call the returned handle's
   `dispose()` to detach. Omit options for the original main-thread path.
+
+## Quality and precompilation
+
+Open `/?demo=pipeline`. Import `precompileScene` from
+`racco-3d-engine/precompile` for a standalone warm-up. Pass
+`(renderer, scene, camera, { signal })` and await settlement before disposal.
+Classic WebGL uses cancellable parallel-compile polling. Native compilation
+finishes before a superseded result is discarded.
+
+```js
+import { createRenderPipeline } from "racco-3d-engine/pipeline";
+const pipeline = createRenderPipeline(renderer, scene, camera, {
+  environment: equirectangularSky, csm: { light: sun, cascades: 3, maxFar: 80 }
+});
+await pipeline.prepare("ultra");
+pipeline.render();
+await pipeline.dispose();
+```
+
+Use a directional sun already in the scene. Omit either option if unneeded.
+Ultra selects AgX, the supplied IBL sky, emissive MRT bloom and FXAA.
+Override individual defaults with `agx`, `ibl`, `bloom` or `fxaa` booleans.
+Pause draws while awaiting `prepare("standard")` or a quality switch.
+RenderPipeline and CSMShadowNode require Three's WebGPURenderer with a
+WebGPU or WebGL2 backend. Classic WebGLRenderer keeps direct output, IBL,
+tone mapping and conventional shadows. HDR effects require float targets.
+
+## Characters, navigation and animation
+
+Open `/?demo=gameplay`. With `createJoltWorld({ gameplay: true })` use
+`addCharacter(mesh, { radius, height })` for a centered capsule, then
+`move(vx, vz)`, `jump(speed)` and `grounded`. Call `world.join(a, b)` for
+a fixed joint or supply `{ type: "hinge", point, axis }` in world space.
+`world.addSensor(mesh, shape, callback)` reports `{ type, sensor, other }`
+on enter and exit after a step. Dispose handles individually or release the world.
+
+Use `bakeNavigation(meshes, { tileSize: 40 })` from
+`racco-3d-engine/navigation/bake` during authoring. Save the returned bytes.
+The repository's `node examples/bake-navigation.mjs` regenerates the sample.
+Pass a trusted Uint8Array from that same version to `createNavigation` to
+skip generators. `removeTile(x, y, layer)` returns bytes for `addTile(bytes)`.
+Agents on remaining tiles replan. Agents on removed ground are retired and
+return null from position(). Recreate them on valid ground.
+
+`createAnimatedInstances(renderer, source, clips, count, { fps: 24 })` from
+`racco-3d-engine/animation` bakes a dedicated SkinnedMesh with child bones
+and one standard material. Attach `mesh`, call `setMatrixAt(i, matrix)` and
+`setPose(i, clipIndex, seconds)`, then `dispose()` on exit. Classic renderers
+and oversized palettes use cloned actors with AnimationMixer.
+
+## Flipbooks
+
+Open `/?demo=vfx`. The example uses original art in the
+[TsubuNova Atlas.json v1 format](https://github.com/HarukiExplorer/tsubunova/blob/d2433204d9d9061402192c18422d5f827c7bf258/lib/flipbook.mjs).
+Use the exported atlas with straight alpha and top-left UVs. Project files
+and editor runtimes are outside the player.
+
+```js
+import { loadFlipbook } from "racco-3d-engine/vfx";
+const fx = await loadFlipbook(renderer, "./vfx/Atlas.json", {
+  capacity: 64, blend: "additive", fadeOut: .12
+});
+scene.add(fx.mesh);
+const id = fx.play({ x: 0, y: 1, z: 0, color: 0xffaa33, emission: 2, scale: 1.5 });
+fx.update(elapsedSeconds, camera);
+```
+
+For a regular sheet pass the image URL and `grid: { cols: 4, rows: 4, fps: 16 }`.
+Use `image: "./Atlas.ktx2"` relative to the manifest to override a PNG.
+Options include `loop`, `fadeIn`, `fadeOut` in seconds and normal/additive
+blending. Call update once per draw. Full pools return 0. Stop early via
+`stop(id)`. Dispose borrowed `createFlipbook(renderer, atlas, sheet, options)`
+pools before disposing the loader-owned pool and its texture.
+
+## Packed transforms and workers
+
+Open `/?demo=transfer`. The main-thread matrix path stays the default.
+A packed core provides `render_trs` in place of `render_matrices`. Keep using
+the same ABI 2 fixed ticks, frustum pass and visible ID indices.
+
+```js
+import { loadCore, createCoreRenderPass } from "racco-3d-engine/core";
+import { createTRSBatch, trsView } from "racco-3d-engine/trs";
+const core = await loadCore({ packed: true });
+const id = core.create_batch(512);
+core.spawn(id, 0, 0, 0, 1);
+const batch = createTRSBatch(geometry, { color: 0x42d6b4 }, trsView(core, id));
+scene.add(batch.mesh);
+const prepare = createCoreRenderPass(core);
+prepare(1, camera);
+batch.sync(core.render_count(id));
+```
+
+Use a TSL renderer. Each little-endian instance has float32 XYZ at byte 0,
+snorm16 XYZW at 12 and float32 scale XYZ at 20. The vertex stage normalizes
+the quaternion, uses inverse scale for normals and shares position with the
+shadow pass. Dispose the batch before releasing the Wasm range.
+
+For a module worker use `racco-3d-engine/worker` in both files. See
+`examples/transfer.worker.js` and `transfer.js` for the complete Jolt example.
+The worker calls `runSimulationWorker(async initial => ({ step, write }))`.
+Implement `step(dt, input)` and `write(buffer, alpha)` returning the visible
+count. Copy the active rows into the provided buffer. Never transfer Wasm memory.
+
+```js
+import { createWorkerSimulation } from "racco-3d-engine/worker";
+const batch = createTRSBatch(geometry, {}, 512);
+const worker = new Worker(new URL("./simulation.js", import.meta.url), { type: "module" });
+const simulation = await createWorkerSimulation(worker, {
+  bytes: 512*32, initial: 512,
+  onFrame(buffer, count) { batch.sync(count, buffer); }
+});
+simulation.advance(elapsedSeconds, input);
+```
+
+Only the latest input and bounded elapsed time are pending. The buffer
+returns to the worker when onFrame settles. If both buffers are held,
+simulation continues without new snapshots. No shared memory or cross-origin
+isolation headers are required. Use `pause()` and `resume()` on visibility
+changes. Call `simulation.dispose()` to terminate its dedicated worker and
+`batch.dispose()` to release GPU objects. Start a fresh pair for a new world.

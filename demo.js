@@ -11,7 +11,8 @@ const demo = new URLSearchParams(location.search).get("demo");
 const pipeline = demo === "pipeline";
 const gameplay = demo === "gameplay";
 const vfx = demo === "vfx";
-const nodeDemo = pipeline || gameplay;
+const transfer = demo === "transfer";
+const nodeDemo = pipeline || gameplay || transfer;
 const orbits = new URLSearchParams(location.search).get("demo") === "orbits";
 const terrain = new URLSearchParams(location.search).get("demo") === "terrain";
 const physics = new URLSearchParams(location.search).get("demo") === "physics";
@@ -95,6 +96,7 @@ function restoreGL() {
 }
 function setPause(value) {
   paused=value;
+  simulation.setPaused?.(paused);
   if (raf) cancelAnimationFrame(raf);
   since = undefined;
   frames = 0;
@@ -107,8 +109,8 @@ function setPause(value) {
 async function start() {
   try {
     if (nodeDemo || vfx) {
-      document.title = document.querySelector("h1").textContent = vfx ? "Arc bloom" : gameplay ? "Crossing paths" : "Horizon light";
-      document.querySelector("p").textContent = vfx ? "Atlas.json bursts · Grid loops" : gameplay ? "Jolt gates · Baked Detour tiles · Two animation clips" : "Switch quality · Emissive bloom · Two shadow cascades";
+      document.title = document.querySelector("h1").textContent = transfer ? "Falling blocks" : vfx ? "Arc bloom" : gameplay ? "Crossing paths" : "Horizon light";
+      document.querySelector("p").textContent = transfer ? "Jolt in a worker · 32-byte TRS · Two transferable buffers" : vfx ? "Atlas.json bursts · Grid loops" : gameplay ? "Jolt gates · Baked Detour tiles · Two animation clips" : "Switch quality · Emissive bloom · Two shadow cascades";
       const links = document.querySelectorAll("nav a");
       links[0].href = "?demo="+demo+"&renderer=webgl2";
       links[1].href = "?demo="+demo;
@@ -172,7 +174,9 @@ async function start() {
       }
     });
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";
-    if (vfx) {
+    if (transfer) {
+      simulation = await (await import("./transfer.js")).createTransfer(scene, camera, renderer);
+    } else if (vfx) {
       simulation = await (await import("./vfx.js")).createVFX(scene, camera, renderer);
     } else if (gameplay) {
       simulation = await (await import("./gameplay.js")).createGameplay(scene, camera, renderer, draw);

@@ -1,6 +1,6 @@
 {
   "name": "racco-3d-engine",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,12 @@
     "./navigation/bake": "./src/navigation/bake.js",
     "./animation": "./src/animation.js",
     "./vfx": "./src/vfx.js",
+    "./trs": "./src/trs.js",
+    "./worker": "./src/worker.js",
+    "./physics": "./src/physics/jolt.js",
+    "./bvh": "./src/bvh.js",
+    "./loaders": "./src/mesh-library.js",
+    "./timing": "./src/timing.js",
     "./precompile": "./src/precompile.js",
     "./src/*": "./src/*",
     "./native/*": "./native/*",
@@ -24,7 +30,7 @@
     "./vendor/*": "./vendor/*",
     "./package.json": "./package.json"
   },
-  "files": ["src", "native", "wasm", "public/basis", "vendor", "licenses", "THIRD_PARTY_NOTICES.md"],
+  "files": ["src", "native", "wasm", "public/basis", "vendor", "licenses", "AGENTS.md", "THIRD_PARTY_NOTICES.md"],
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test",

@@ -21,3 +21,6 @@ const extended = [...symbols, "release_batch", "render_ids", "frustum_planes",
   "set_transform", "transform_positions"];
 build("core-v2", "core-v2.cpp", 4, extended);
 build("core-v2-simd", "core-v2.cpp", 4, extended, ["-msimd128"]);
+const packed = extended.map(name => name === "render_matrices" ? "render_trs" : name);
+build("core-trs", "core-v2.cpp", 4, packed, ["-DRACCO_PACKED"]);
+build("core-trs-simd", "core-v2.cpp", 4, packed, ["-DRACCO_PACKED", "-msimd128"]);
