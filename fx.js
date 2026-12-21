@@ -1,7 +1,37 @@
 import * as T from "three/webgpu";
 
 // These presets are example artwork. Each selection imports only its own plugin.
+function knot(p, q) {
+  return Array.from({ length: 80 }, (_, i) => {
+    const a = i*Math.PI/40, r = 1.45+.56*Math.cos(q*a);
+    return [r*Math.sin(p*a), .92*Math.sin(q*a), r*Math.cos(p*a)];
+  });
+}
+
 const studies = {
+  tao: async options => {
+    const { createTao } = await import("./src/fx/tao.js");
+    return createTao({ ...options, points: knot(2,3), loop: true, segments: 240, section: "polygon",
+      sides: 6, thickness: .115, displacement: .1, uvSpeed: .32, speed: .055, intensity: 1.3,
+      taper: [.02, 1, .65, 1.1, .02], colors: [0x4735a7, 0x2584ef, 0xff508c, 0xffbf52],
+      repeat: { count: 4, rotation: [.11,.08,0], scale: .94, timeOffset: .56, decay: .72 } });
+  },
+  stroke3d: async options => {
+    const { createStroke3D } = await import("./src/fx/stroke3d.js");
+    return createStroke3D({ ...options, points: knot(1, 3), loop: true, speed: .18,
+      end: .75, thickness: .052, feather: .84, intensity: 2.6, segments: 200,
+      colors: [0x281453, 0x5a27ca, 0x16ccef, 0xb7ffff],
+      repeat: { count: 16, rotation: [0,.045,.04], timeOffset: -.09, scale: .982, decay: .86 } });
+  },
+  geo: async options => {
+    const { createGeo } = await import("./src/fx/geo.js");
+    const shard = new T.ConeGeometry(.092, .36, 5).rotateX(-Math.PI/2);
+    try {
+      return createGeo({ ...options, mode: "sphere", source: shard, count: 850,
+        lookAt: [0,0,0], displacement: .1, scaleNoise: .85, jitter: { scale: .23 },
+        forces: [{ position: [1,0,1.2], radius: 1.3, strength: .65 }] });
+    } finally { shard.dispose(); }
+  },
   particular: async options => {
     const { createParticular } = await import("./src/fx/particular.js");
     const fx = createParticular({ ...options, shape: "ring", direction: [0, 1, 0], radius: .42,
