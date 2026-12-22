@@ -81,13 +81,17 @@ export function createImpact({ scene, camera, capacity = 12, quality = "ultra", 
     closed = false;
   return {
     intensity,
-    emit({ position, from, radius = 2, life = 0.68, flight = 0.5, color = violet }) {
+    emit({ position, from, radius = 2, life = 0.68, flight = 0.5, color = violet, approach = 0, onImpact }) {
       if (closed || events.length >= capacity) return;
+      const lead = from && from.y > position.y && flight > 0 && !reducedMotion &&
+        Number.isFinite(approach) ? Math.max(0, approach) : 0;
       events.push({
+        onImpact,
+        height: lead ? from.y + (from.y - position.y) * lead / flight : 0,
         ground: position.clone(),
         a: from?.clone(),
         b: from?.clone(),
-        age: from ? -flight : 0,
+        age: from ? -flight - lead : 0,
         radius,
         flight,
         width: radius * 0.24,
@@ -108,7 +112,17 @@ export function createImpact({ scene, camera, capacity = 12, quality = "ultra", 
           events.splice(i, 1);
           continue;
         }
+        if (e.age < -e.flight) {
+          drawApproach(light, e.a, e.ground, e.age + e.flight, e.flight, e.height, e.width, e.hue, i);
+          continue;
+        }
         e.impacted = e.age >= 0;
+        if (e.impacted && e.onImpact) {
+          const notify = e.onImpact;
+          e.onImpact = null;
+          notify(e.ground);
+          if (closed) return;
+        }
         if (!e.impacted) e.b.lerpVectors(e.a, e.ground, 1 + e.age / e.flight);
         e.glow = intensity.value * (1 - Math.max(0, e.age / e.life));
         drawMeteor(e, i, time, quality === "ultra", reducedMotion, light, shadow);

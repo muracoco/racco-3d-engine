@@ -23,3 +23,5 @@
 - Start with the factories documented under Combat FX in README. Reuse the same renderer and runtime scope. Keep entity IDs, attack timing, contacts, and game-specific color selection in the consumer.
 - Use the batch interface for simulated rounds. Never advance the same shot in both a game loop and a cosmetic volley. Apply shotReveal only to rendering. Keep the lightweight projectile math free of rendering imports.
 - Keep each study independently selectable in FX Studio. Verify feature disposal and a packed consumer when moving rendering code across repositories.
+
+- For reusable attacks and ambient FX, check the README preset table and /fx/recipes before adding a new renderer. Keep timing, damage, art, audio and story state in the application. Bind chargedBeam to borrowed endpoints or feed existing simulated rays to drawBeam. Never run both for the same attack. Keep sky trails cosmetic, restore camera displacement after rendering, and retain caller ownership of charm textures.

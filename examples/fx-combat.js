@@ -47,8 +47,8 @@ export async function impacts(options) {
   let next = 0;
   return animate(fx, (t) => {
     if (t < next) return;
-    next = t + 1.2;
-    fx.emit({ position: new Vector3(0, -1, 0), from: new Vector3(1.4, 2.5, 0) });
+    next = t + 1.8;
+    fx.emit({ position: new Vector3(0, -1, 0), from: new Vector3(.65, .65, 0), approach: .5 });
   });
 }
 
@@ -65,7 +65,8 @@ export async function tides(options) {
 
 export async function rainbow(options) {
   const colors = [0xff325a, 0xff9022, 0xffe94c, 0x3cffba, 0x37dfff, 0x836aff, 0xe148ff];
-  const fx = (await import("../src/fx/rainbow.js")).createRainbow({ ...options, colors });
+  const {createRainbow, advanceSupport} = await import("../src/fx/rainbow.js");
+  const fx = createRainbow({ ...options, colors });
   const gate = new Vector3(0, -1, -3),
     left = new Vector3(-1, -0.8, 2),
     right = new Vector3(1, -0.8, 2);
@@ -77,9 +78,71 @@ export async function rainbow(options) {
     dispose: fx.dispose,
     update(dt) {
       t += dt;
-      for (let i = 0; i < 14; i++) flights[i] = Math.min(1, (t * 0.62 + i / 14) % 1.32);
+      advanceSupport(flights, t % 3.3);
       fx.draw(t, gate, left, right, { x: 0, z: 1 }, flights, false);
       fx.object.material.opacity = intensity.value;
     },
   };
+}
+
+export async function charged(options) {
+  const {createChargedBeam} = await import("../src/fx/chargedBeam.js");
+  const fx = createChargedBeam({...options, preset: "helix", from: new Vector3(-2.45,0,0),
+    to: new Vector3(2.45,0,0), waterY: -1.15});
+  return animate(fx, () => { if (!fx.active) fx.play(); });
+}
+
+export async function sky(options) {
+  const {createSkyTrails, skyPatterns} = await import("../src/fx/sky.js");
+  const fx = createSkyTrails({...options, origin: new Vector3(0,0,-6),
+    aim: new Vector3(0,-1.4,4), height: 1.9});
+  let i = 0;
+  return animate(fx, () => { if (!fx.active) fx.play(skyPatterns[i++ % skyPatterns.length]); });
+}
+
+export async function spray(options) {
+  const {createSpray} = await import("../src/fx/spray.js");
+  const choices = ["focus","foam","powder","diamondDust"];
+  const intensity = {value: 1};
+  let fx, base, next = 0, index = 0, time = 0, burst = 0;
+  return {
+    intensity, dispose() {fx?.dispose();},
+    update(dt) {
+      time += dt;
+      if (time >= next) {
+        fx?.dispose();
+        const preset = choices[index++ % choices.length];
+        fx = createSpray({...options, preset});
+        base = fx.intensity.value;
+        next = time + 2.5;
+        burst = time;
+      }
+      if (time >= burst && !fx.rate) {
+        fx.burst(72);
+        burst = time + .55;
+      }
+      fx.intensity.value = intensity.value * base;
+      fx.update(dt);
+    },
+  };
+}
+
+export async function charms({scene, owner, camera, quality}) {
+  const {createCharms} = await import("../src/fx/charms.js");
+  const {Mesh, IcosahedronGeometry, MeshStandardMaterial, DataTexture, SRGBColorSpace} =
+    await import("three/webgpu");
+  const actor = new Mesh(owner.own(new IcosahedronGeometry(.92, 1)),
+    owner.own(new MeshStandardMaterial({color: 0x128aad, flatShading: true})));
+  scene.add(actor);
+  owner.defer(() => actor.removeFromParent());
+  const pixels = new Uint8Array(64*64*4);
+  for (let i=0;i<4096;i++) {
+    const d = Math.abs(i%64-31.5)*1.4 + Math.abs((i>>6)-31.5);
+    pixels.set([255,d>21?245:166,d>21?193:48,d<31?255:0],i*4);
+  }
+  const map = owner.own(new DataTexture(pixels,64,64));
+  map.colorSpace = SRGBColorSpace;
+  map.needsUpdate = true;
+  const fx = createCharms({parent:actor,camera,map,quality,scale:.77});
+  return animate(fx, t => actor.rotation.set(.5*t,t,.2*t));
 }

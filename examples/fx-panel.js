@@ -1,8 +1,8 @@
 import "./fx.css";
 
 const sections = [
-  ["Projectiles", "plasma", "fluid", "trail", "beam"],
-  ["Encounters", "impact", "aura", "environment", "rainbow"],
+  ["Projectiles", "plasma", "fluid", "trail", "beam", "chargedBeam"],
+  ["Encounters", "impact", "aura", "environment", "rainbow", "sky", "spray", "charms"],
   ["Particles & fields", "particular", "form", "mir"],
   ["Paths & arrays", "tao", "stroke3d", "geo"],
   ["Light & optics", "starglow", "shine", "lux"],
@@ -13,6 +13,10 @@ const entries = {
   plasma: ["Plasma","Six spectral cores · Advected wakes"],
   fluid: ["Fluid","Bubble films · Tidal helix · Coral fans"],
   trail: ["Trail","History sampled in world space"],
+  chargedBeam: ["Charged beam","Gather · Discharge · Dissipation"],
+  sky: ["Sky trails","Distant streaks · Clear foreground"],
+  spray: ["Spray","Focus · Foam · Powder · Diamond dust"],
+  charms: ["Charms","Actor frame · Camera alignment · Orbit"],
   beam: ["Beam","Dark core · Helical arcs · Surface wakes"],
   impact: ["Impact","Meteor descent · Radial detonation"],
   aura: ["Aura","Converging currents · Charge"],

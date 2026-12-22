@@ -446,7 +446,7 @@ with the effect. Each handle supports repeated `dispose()`.
 
 ### Combat FX (2.1)
 
-Open `/?demo=fx&effect=plasma&quality=ultra` for the eight combat studies.
+Open `/?demo=fx&effect=plasma&quality=ultra` for the combat studies.
 Enable only what the view uses. With an existing runtime, scene and camera
 using the TSL renderer above, this launches a cosmetic round.
 
@@ -604,3 +604,45 @@ changes. Call `simulation.dispose()` to terminate its dedicated worker and
 - `fx/beam.beamAccents(flow, sparks, ray, id, age, previousAge, chargeSeconds, hue, waterY)` takes a ray with endpoints, radius and life. Use negative age for gathering and keep sampling for 0.42 s after release ends. Budget 450 flow points per ray. Pass a shared Particular pool with zero rate. Its `launch(position, velocity)` copies vectors and returns false when full. Call update once after all births.
 - `fx/impact.drawApproach` continues a falling path backwards during its warning. `fx/flow.streak` draws a tapered decorative trail. Neither adds collision or timing events.
 - `fx/impulse.createImpulse()` accepts trigger(strength, seconds, direction, distance, reach), update(dt), sample(vector), reset() and dispose(). Apply its local displacement only for rendering and restore the camera afterwards. Reset on pause, reduced motion and scene changes.
+
+### 演出の選び方と再利用
+
+FX Studio の `/?demo=fx&effect=chargedBeam&quality=ultra` で確認できる。
+末尾の effect を `sky`、`spray`、`charms`、`impact`、`rainbow` に変える。
+各モジュールは `racco-3d-engine/fx/` 以下の独立した入口。数値は秒とワールド単位。
+
+| 表現したいこと | 選ぶ機能 | 組み合わせ方 |
+| --- | --- | --- |
+| 狙いを知らせてから大技を放つ | chargedBeam の helix、breaker、lance | 順に螺旋、幅広い波面、短い貫通光。発射時だけ onRelease からカメラに衝撃を渡す |
+| 攻撃範囲の外にも迫力を出す | sky の createSkyTrails | play("rain") で降下、"helix" で旋回、"converge" で収束。skyPatterns に全13種。上空だけに描き、当たり判定には使わない |
+| 落下と着弾をひと続きにする | impact の createImpact | emit に impactPresets.meteor と from、position を渡す。approach 秒の高空予告、flight 秒の落下後に onImpact が一度発火。即時の水しぶきは splash、結晶は crystal |
+| 照準、飛沫、雪面を描き分ける | spray の createSpray | focus はローカルXY面から中心へ、foam は泡、powder は移動速度を引き継ぐ雪煙。burst(48) で放出。diamondDust は持続型で emitter を追従。discharge は launch(position,velocity) 用 |
+| キャラクターに固有の動きを付ける | charms の createCharms | parent、camera、map と pattern を指定。crown は上、wall は下、orbit は周回。charmPatterns に全13種。offset は親の原点からの高さ等、scale は全体倍率。親が回ってもカメラ向き。絵柄は作品から借りる |
+| 支援が順に届く | rainbow の advanceSupport | Float32Array(14) と経過秒を渡し、戻った新規到達数で効果音を鳴らす。同じ配列を draw の flights に渡す。waveSize、interval、flight、gap で調整 |
+
+`fx/recipes` は描画に依存しない設定集。beamPresets、particlePresets、impactPresets の各項目をスプレッドして調整できる。
+既存の `fx/presets` は弾用。ロード時には使う機能だけを以下のように有効にする。
+
+```js
+const scope = runtime.scope();
+const beam = await runtime.enable(async () => {
+  const {createChargedBeam} = await import("racco-3d-engine/fx/chargedBeam");
+  return createChargedBeam({
+    scene, camera, from: muzzle, to: target, preset: "helix",
+    quality: "ultra", waterY: 0, reducedMotion,
+    onRelease: strength => impulse.trigger(strength, .24)
+  });
+}, scope);
+beam.play(); // 使用中の再発動は false
+// 描画ループで毎フレーム1回
+beam.update(dtSeconds);
+// 終了・デバイス交換時
+scope.dispose();
+```
+
+muzzle と target は既存の Vector3。impulse は別途所有する createImpulse() の戻り値。
+揺らさない場合は onRelease を省く。水面がない場合は waterY を省く。
+ゲーム側で射線と発射時刻が確定している場合は既存の drawBeam と beamAccents に
+その状態を直接渡す。二重に発射しない。sky は origin（発射側）と aim（視点側）を借用し、
+ceiling 以下に光跡を置く。beam、sky は play 後、spray、charms は生成後に update(dtSeconds)。
+画質や reducedMotion の変更はスコープを交換する。UI・顔・照準を避け、強い明滅は短くする。

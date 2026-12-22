@@ -10,8 +10,8 @@ export function createRainbow({ scene, camera, colors, order = 25 }) {
     const clock = time * (reduced ? 0.2 : 1);
     stream.begin(clock, camera);
     for (let i = 0; i < (flights ? Math.min(14, flights.length) : 2); i++) {
-      const progress = flights ? flights[i] : 1;
-      if (progress <= 0) continue;
+      const progress = flights ? Math.min(1, flights[i]) : 1;
+      if (!(progress > 0)) { arrivals[i] = -10; continue; }
       const target = i % 2 ? ally : player,
         side = i % 2 ? -1 : 1,
         band = i % 7;
@@ -50,7 +50,7 @@ export function createRainbow({ scene, camera, colors, order = 25 }) {
           );
         }
       }
-      if (flights && progress === 1 && age < 0.55) {
+      if (!reduced && flights && progress === 1 && age >= 0 && age < 0.55) {
         for (let k = 0; k < 10; k++) {
           const a = k * 2.4 + i,
             r = age * 4;
@@ -72,4 +72,22 @@ export function createRainbow({ scene, camera, colors, order = 25 }) {
     stream.end();
   }
   return { draw, object: stream.mesh, dispose: stream.dispose };
+}
+
+// Fill a borrowed flight buffer in waves. The time source stays in the app.
+// Return the number of fresh arrivals, e.g. for a support chime.
+export function advanceSupport(flights, seconds, {
+  waveSize = 7, interval = .12, flight = .4, gap = 1.3,
+} = {}) {
+  if (!Number.isInteger(waveSize) || waveSize < 1 || !(flight > 0) ||
+      interval < 0 || gap < 0 || ![flight, interval, gap, seconds].every(Number.isFinite))
+    throw RangeError("Invalid support timing");
+  let arrivals = 0;
+  for (let i = 0; i < Math.min(flights.length, 14); i++) {
+    const start = Math.floor(i / waveSize) * gap + (i % waveSize) * interval;
+    const before = flights[i];
+    flights[i] = Math.max(0, Math.min(1, (seconds - start) / flight));
+    if (flights[i] === 1 && before < 1) arrivals++;
+  }
+  return arrivals;
 }
