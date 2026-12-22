@@ -589,3 +589,12 @@ simulation continues without new snapshots. No shared memory or cross-origin
 isolation headers are required. Use `pause()` and `resume()` on visibility
 changes. Call `simulation.dispose()` to terminate its dedicated worker and
 `batch.dispose()` to release GPU objects. Start a fresh pair for a new world.
+
+### 戦闘FXの画質設計と参考資料
+
+色と攻撃タイミングはゲームが決め、共通FXは表示だけを担当する。以下は設計の参考にした公開資料と、各モジュールでの使い方。
+
+- **beam / flow**　[Three.js の線の被覆処理](https://github.com/mrdoob/three.js/blob/r188/src/materials/nodes/Line2NodeMaterial.js)と[Godot の軌跡分割](https://github.com/godotengine/godot-docs/blob/master/tutorials/3d/particles/trails.rst)を参照。芯は直線に保ち、螺旋は長さと巻き数で細分化する。画面上で細くなる光は微分幅でなじませる。固定更新の場合は描画用の両端を補間して渡す。
+- **trail / impact**　[Three.js の曲線補間](https://github.com/mrdoob/three.js/blob/r188/src/extras/curves/CatmullRomCurve3.js)を参考に、履歴の間を接線付きで補う。着弾では閃光と飛沫の減衰を分ける。
+- **fluid / plasma**　[薄膜干渉](https://github.com/mrdoob/three.js/blob/r188/src/renderers/shaders/ShaderChunk/iridescence_fragment.glsl.js)を視線角と膜厚による色の近似に利用。[乱流の細かさと負荷](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.visualeffectgraph/Documentation~/Block-Turbulence.md)を踏まえ、プラズマの細部は遠方で弱める。
+- **surface / environment / aura / rainbow**　[水面の視線依存反射](https://github.com/mrdoob/three.js/blob/r188/examples/jsm/objects/WaterMesh.js)と[Filament の局所光減衰](https://github.com/google/filament/blob/main/shaders/src/surface_light_punctual.fs)を参考に、水際の光沢を視線に合わせ、光量や虹色の変化を連続させる。

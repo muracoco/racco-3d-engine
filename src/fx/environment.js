@@ -166,6 +166,7 @@ export function createTides({ scene: root, order = 30, quality = "ultra", onWake
     spray.update(dt);
     surface.begin(dt);
     light.intensity = 0;
+    let totalPower = 0;
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i],
         t = (e.age += dt) / e.life;
@@ -184,13 +185,16 @@ export function createTides({ scene: root, order = 30, quality = "ultra", onWake
         else if (e.kind !== "phase") vortex(surface, e, t, gain);
       }
       const power = gain * (e.kind === "lane" || e.kind === "range" ? 1 : e.kind === "defeat" ? 15 : 6);
-      if (power > light.intensity) {
-        light.color.copy(e.color);
-        light.intensity = power;
-        light.position.copy(e.at);
-        light.position.y = Math.max(1.2, light.position.y);
+      // Blend coincident impulses instead of snapping to the strongest event.
+      if (power > 0) {
+        totalPower += power * power;
+        const weight = (power * power) / totalPower;
+        light.color.lerp(e.color, weight);
+        light.position.lerp(e.at, weight);
+        light.intensity = Math.max(light.intensity, power);
       }
     }
+    if (totalPower > 0) light.position.y = Math.max(1.2, light.position.y);
     if (typeof extend === "function") extend(dt);
     surface.flush();
   }

@@ -64,12 +64,29 @@ function bubble({ clock, centre, size, motion, seed, orient, membrane, detail })
     .add(normal.y.mul(4))
     .add(varying(wobble).mul(1.7))
     .add(varying(phase).mul(0.57));
-  const spectrum = cos(vec3(0, 2.1, 4.2).add(film))
-    .mul(0.43)
+  // Thin water film in air. Approximate RGB wavelengths (nm), attenuating
+  // interference where a pixel spans several different optical paths.
+  const incidence = grazing.oneMinus();
+  const transmitted = incidence
+    .mul(incidence)
+    .oneMinus()
+    .div(1.333 ** 2)
+    .oneMinus()
+    .sqrt();
+  const filmNm = eddy
+    .mul(58)
+    .add(normal.y.mul(92))
+    .add(sin(film.mul(0.55)).mul(36))
+    .add(430);
+  const optical = transmitted.mul(filmNm).mul(2 * 1.333 * Math.PI * 2);
+  const interference = optical.mul(vec3(1 / 650, 1 / 535, 1 / 455));
+  const spectrum = cos(interference)
+    .mul(-0.43)
+    .mul(interference.fwidth().smoothstep(1, 5).oneMinus())
     .add(0.57);
   const light = vec3(-0.46, 0.86, 0.24).normalize();
   const spec = normal.dot(light.add(view).normalize()).clamp();
-  const rim = grazing.pow(1.8);
+  const rim = grazing.pow(2).mul(0.65).add(grazing.pow(5).mul(0.35));
   const caustic = normal.y
     .add(0.63)
     .add(sin(normal.x.mul(5).add(film.mul(0.32))).mul(0.09))
@@ -98,7 +115,7 @@ function bubble({ clock, centre, size, motion, seed, orient, membrane, detail })
         .mul(rim.mul(1.5).add(0.42).add(spec.pow(12)).clamp()),
     };
   }
-  const hue = film.mul(1.36).add(eddy.mul(2.6));
+  const hue = film.mul(1.36).add(eddy.mul(2.6)).add(interference.y.mul(0.34));
   const prism = cos(vec3(0, 2.094, 4.189).add(hue))
     .mul(0.5)
     .add(0.5);
@@ -139,7 +156,11 @@ function tide({ clock, size, seed, detail, travel, place }) {
   const length = size.mul(charge.mul(2).add(4)).min(travel.mul(0.68));
   const point = place(cos(phase).mul(radius), sin(phase).mul(radius), size.mul(0.42).sub(length.mul(u)));
   const centreline = v.abs().smoothstep(0.02, 0.92).oneMinus();
-  const white = centreline.pow(6).mul(0.74);
+  const jet = v.add(sin(varying(phase).mul(1.45)).mul(0.26));
+  const white = centreline
+    .pow(6)
+    .mul(0.57)
+    .add(jet.mul(jet).mul(-68).exp().mul(v.fwidth().smoothstep(0.05, 0.8).oneMinus()).mul(0.44));
   const water = mix(vec3(1, 0.49, 0.045), vec3(0.03, 0.72, 1), varying(strand).mul(0.36));
   const bands = cos(varying(phase).mul(3)).mul(0.19).add(0.81);
   const color = water
@@ -169,12 +190,16 @@ function sea({ clock, size, seed, travel, place }) {
     cos(theta).sub(1).mul(h).sub(x.mul(x).mul(span).mul(0.12)).sub(v.oneMinus().pow(3).mul(size).mul(3)),
   );
   const noise = mx_fractal_noise_float(vec3(x.mul(7), v.mul(9).sub(clock.mul(4)), varying(seed)), 3);
-  const foam = v.add(noise.mul(0.23)).smoothstep(0.63, 0.92);
+  const lip = v.add(noise.mul(0.23));
+  const bubbles = noise.add(sin(x.mul(24).add(v.mul(17)).sub(clock.mul(4))).mul(0.18));
+  const foam = lip.smoothstep(0.61, 0.92).mul(bubbles.smoothstep(-0.5, 0.25).mul(0.58).add(0.42));
   const ripples = sin(v.mul(32).add(noise.mul(6)).sub(clock.mul(12)))
     .mul(0.16)
     .add(0.84);
   const water = mix(vec3(0.085, 0.32, 0.51), vec3(1, 0.078, 0.055), v.smoothstep(0.02, 0.57));
-  const color = mix(water, vec3(0.71, 1, 1.14), foam).mul(ripples);
+  const color = mix(water, vec3(0.71, 1, 1.14), foam)
+    .mul(ripples)
+    .add(vec3(1, 0.82, 0.69).mul(lip.sub(0.74).abs().smoothstep(0.01, 0.083).oneMinus()).mul(0.58));
   const alpha = x
     .abs()
     .smoothstep(0.79, 1)
@@ -189,7 +214,7 @@ function batch(scene, capacity, kind, clock, membrane = false, quality = "ultra"
   const build = { bubble, tide, sea }[kind];
   const base =
     kind === "bubble"
-      ? new SphereGeometry(1, 28, 18)
+      ? new SphereGeometry(1, quality === "ultra" ? 40 : 28, quality === "ultra" ? 26 : 18)
       : new PlaneGeometry(1, 1, kind === "tide" ? 64 : 24, kind === "tide" ? 4 : 16);
   const geometry = new InstancedBufferGeometry().copy(base);
   base.dispose();

@@ -17,7 +17,7 @@ const steps = 12,
   interval = 1 / 60;
 export function createWake(scene, capacity, clock, camera) {
   const geometry = new BufferGeometry();
-  const rows = steps + 1,
+  const rows = steps * 2 + 1,
     count = capacity * rows * 2;
   function stream(name, width) {
     const a = new BufferAttribute(new Float32Array(count * width), width).setUsage(DynamicDrawUsage);
@@ -29,7 +29,7 @@ export function createWake(scene, capacity, clock, camera) {
     colors = stream("wakeColor", 4);
   const indices = [];
   for (let i = 0; i < capacity; i++)
-    for (let j = 0; j < steps; j++) {
+    for (let j = 0; j < rows - 1; j++) {
       const k = (i * rows + j) * 2;
       indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
     }
@@ -52,7 +52,11 @@ export function createWake(scene, capacity, clock, camera) {
   const wave = u.mul(14).sub(t);
   const swirl = mx_fractal_noise_float(vec3(wave.mul(0.46), v.mul(1.35), t.mul(0.39)), 3);
   const y = v.add(swirl.mul(0.31)).add(sin(wave).mul(u).mul(0.24));
-  const filament = (d, k) => d.mul(d).mul(-k).exp();
+  const footprint = v.fwidth().min(2).pow(2).mul(0.12);
+  const filament = (d, k) => {
+    const coverage = footprint.mul(k).add(1);
+    return d.mul(d).mul(-k).div(coverage).exp().div(coverage.sqrt());
+  };
   const split = sin(wave.add(swirl.mul(2)))
     .mul(0.37)
     .mul(u.sqrt());
@@ -72,6 +76,8 @@ export function createWake(scene, capacity, clock, camera) {
     eye = new Vector3(),
     tangent = new Vector3(),
     lastSide = new Vector3();
+  // Interpolate only the render spine. Preserve the fixed history and its duration.
+  const spine = Array.from({ length: rows }, () => new Vector3());
   let used = 0;
   function add(record, pos, time, radius, tint) {
     if (used >= count) return;
@@ -94,11 +100,25 @@ export function createWake(scene, capacity, clock, camera) {
     h.last.copy(pos);
     h.time = time;
     if (h.points[steps - 1].distanceToSquared(pos) < radius * radius * 0.1) return;
+    spine[0].copy(pos);
+    for (let j = 0; j < steps; j++) spine[2 * j + 2].copy(h.points[j]);
+    for (let j = 1; j < rows; j += 2) {
+      const a = spine[j - 1],
+        b = spine[j + 1];
+      const prev = spine[Math.max(0, j - 3)],
+        next = spine[Math.min(rows - 1, j + 3)];
+      const mid = spine[j].lerpVectors(a, b, 0.5);
+      // Bound Hermite tangents near a pause or a short first interval.
+      const limit = a.distanceTo(b) * 0.125;
+      mid.add(tangent.subVectors(b, prev).multiplyScalar(0.0625).clampLength(0, limit));
+      mid.sub(tangent.subVectors(next, a).multiplyScalar(0.0625).clampLength(0, limit));
+    }
     lastSide.set(0, 0, 0);
-    for (let i = 0; i <= steps; i++) {
-      const p = i === 0 ? pos : h.points[i - 1];
-      const age = i === 0 ? 0 : Math.max(0, (i - (h.next - time) / interval) / steps);
-      tangent.subVectors(i < 2 ? pos : h.points[i - 2], h.points[Math.min(i, steps - 1)]).normalize();
+    const fraction = (h.next - time) / interval;
+    for (let i = 0; i < rows; i++) {
+      const p = spine[i];
+      const age = Math.max(0, (i * 0.5 - Math.min(1, i * 0.5) * fraction) / steps);
+      tangent.subVectors(spine[Math.max(0, i - 1)], spine[Math.min(rows - 1, i + 1)]).normalize();
       eye.subVectors(camera.position, p).normalize();
       side.crossVectors(eye, tangent);
       const visibility = Math.min(1, side.length() * 1.8);
@@ -123,7 +143,7 @@ export function createWake(scene, capacity, clock, camera) {
     reset,
     flush() {
       mesh.visible = used > 0;
-      geometry.setDrawRange(0, (used / (2 * rows)) * steps * 6);
+      geometry.setDrawRange(0, (used / (2 * rows)) * (rows - 1) * 6);
       for (const a of [positions, coords, colors]) updateInstancePrefix(a, used);
     },
     dispose() {

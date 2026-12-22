@@ -24,7 +24,8 @@ export function vortex(surface, e, t, gain) {
       const y = charging ? 0.22 + u * 2.05 : height * u * Math.min(1, f * 2.3);
       const feather = Math.sin(u * Math.PI);
       const focus = charging ? Math.exp(-14 * (u - t) ** 2) : 1;
-      const width = feather * (charging ? 0.16 : awakening ? 0.38 : 0.26);
+      const width =
+        feather * (1 + 0.18 * Math.sin(seed + u * 11 - f * 9)) * (charging ? 0.16 : awakening ? 0.38 : 0.26);
       put(
         j,
         e.at.x + x * r,
@@ -33,7 +34,7 @@ export function vortex(surface, e, t, gain) {
         x * width,
         width * (0.55 + u),
         z * width,
-        gain * feather * focus * (z > 0.5 ? 0.65 : 1),
+        gain * feather * focus * (1 - 0.35 * Math.max(0, z) ** 2),
       );
     });
   }

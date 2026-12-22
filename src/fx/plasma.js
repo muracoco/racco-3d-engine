@@ -127,7 +127,14 @@ function field(capacity) {
     motion.xyz.mul(varying(tint.w)),
   );
   const billow = mx_fractal_noise_float(flow.mul(2.15).add(drift), 4);
-  const fine = mx_fractal_noise_float(flow.mul(4.95).sub(drift.mul(1.46)).add(billow.mul(0.96)), 3);
+  // Damp detail below pixel scale to keep distant projectiles stable.
+  const footprint = p.fwidth().length();
+  const detail = footprint.smoothstep(0.09, 0.54).oneMinus();
+  const shear = vec3(flow.y, flow.z, flow.x).mul(billow.mul(0.46));
+  const fine = mx_fractal_noise_float(
+    flow.add(shear).mul(4.95).sub(drift.mul(1.46)).add(billow.mul(0.96)),
+    3,
+  ).mul(detail);
   const turbulence = billow
     .mul(0.48)
     .add(fine.mul(0.17))
@@ -143,11 +150,20 @@ function field(capacity) {
   const core = coreRadius.mul(coreRadius).mul(-19).exp().mul(3.45).mul(dark.oneMinus());
   const corona = mix(dye.rgb, vec3(1, 0.97, 0.91), heat.pow(5).mul(0.68).mul(dark.oneMinus()));
   const plasma = corona.mul(heat.mul(0.33).add(torn.mul(strands.mul(0.82).add(0.16))));
-  const halo = dist.mul(dist).mul(-1.21).exp().mul(0.088);
+  const filament = fine
+    .sub(billow.mul(0.58))
+    .abs()
+    .smoothstep(0.01, 0.092)
+    .oneMinus()
+    .mul(detail)
+    .mul(heat)
+    .mul(dist.smoothstep(0.21, 0.67));
+  const halo = dist.mul(dist).mul(-1.21).exp().mul(0.068).add(dist.mul(dist).mul(-0.6).exp().mul(0.012));
   const edge = p.length().smoothstep(1.58, 2.22).oneMinus();
   const weight = positionGeometry.z.abs().mul(-1.8).exp();
   material.emissiveNode = plasma
     .add(dye.rgb.mul(halo.add(rim)))
+    .add(mix(dye.rgb, vec3(1), 0.29).mul(filament).mul(0.43))
     .mul(hollow)
     .add(vec3(core));
   material.opacityNode = edge.mul(varying(weight)).mul(phase.z);
