@@ -409,6 +409,7 @@ function createJets(scene, clock) {
 export function createWaterFlight(group, capacity, clock, quality = "ultra") {
   const batches = new Map();
   const jets = createJets(group, clock);
+  let previous = 0;
   const axis = new Vector3(),
     side = new Vector3(),
     point = new Vector3();
@@ -475,9 +476,11 @@ export function createWaterFlight(group, capacity, clock, quality = "ultra") {
     add,
     begin(time, reduced, dt) {
       if (!reduced && dt != null) clock.value += dt;
+      const delta = dt ?? Math.max(0, Math.min(0.08, time - previous));
+      previous = time;
       if (reduced) jets.clear();
       for (const { spray } of batches.values()) {
-        spray.update(reduced ? 1 : dt);
+        spray.update(reduced ? 1 : delta);
         spray.object.visible = !reduced;
       }
     },
@@ -489,6 +492,7 @@ export function createWaterFlight(group, capacity, clock, quality = "ultra") {
     },
     clear() {
       jets.clear();
+      previous = 0;
       for (const { spray } of batches.values()) spray.update(1);
     },
     flush() {
