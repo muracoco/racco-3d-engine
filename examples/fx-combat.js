@@ -146,3 +146,23 @@ export async function charms({scene, owner, camera, quality}) {
   const fx = createCharms({parent:actor,camera,map,quality,scale:.77});
   return animate(fx, t => actor.rotation.set(.5*t,t,.2*t));
 }
+
+export async function aquatic(options) {
+  const {createAquatic} = await import("../src/fx/aquatic.js");
+  const fx = createAquatic(options);
+  const position = new Vector3(), velocity = new Vector3();
+  let next = 0, index = 0;
+  return animate(fx, t => {
+    if (t < next) return;
+    next = t + .12;
+    position.set(1.4*Math.sin(t*2), .5*Math.sin(t*3), 0);
+    velocity.set(2*Math.cos(t*2), Math.cos(t*3), 0);
+    fx.emit("finWake",{position,velocity});
+    if (index % 3 === 0) fx.emit("bioluminescence",{position});
+    if (index++ % 9 === 0) {
+      for (const name of ["surfaceSplash","microBubble","waterGlint"]) fx.emit(name,{position,count:32});
+      fx.emit("sandPuff",{position:position.setY(-1.1)});
+      fx.emit("marineSnow",{position:position.set(0,0,0)});
+    }
+  });
+}

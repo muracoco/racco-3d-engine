@@ -646,3 +646,15 @@ muzzle と target は既存の Vector3。impulse は別途所有する createImp
 その状態を直接渡す。二重に発射しない。sky は origin（発射側）と aim（視点側）を借用し、
 ceiling 以下に光跡を置く。beam、sky は play 後、spray、charms は生成後に update(dtSeconds)。
 画質や reducedMotion の変更はスコープを交換する。UI・顔・照準を避け、強い明滅は短くする。
+
+### Aquatic FX
+
+Open `/?demo=fx&effect=aquatic`. Inside the existing runtime's enable factory,
+import `createAquatic` from `racco-3d-engine/fx/aquatic` and return
+`createAquatic({scene,camera,quality,reducedMotion})`. Call
+`fx.emit("finWake", {position,velocity,strength:1,count:12})` with world Vector3s
+at the fin, then `fx.update(dtSeconds)` once per frame. Use surfaceSplash and
+waterGlint at a wave contact, microBubble below it, sandPuff at the bed and
+bioluminescence at night. For continuous snow use aquaticPresets.marineSnow
+from /fx/recipes with createParticular and a low rate. Hide fx.object during
+auxiliary passes. reset() releases the lazy pools. Dispose the owner on exit.

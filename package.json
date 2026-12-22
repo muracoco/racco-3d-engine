@@ -28,6 +28,7 @@
     "./fx/chargedBeam": "./src/fx/chargedBeam.js",
     "./fx/sky": "./src/fx/sky.js",
     "./fx/spray": "./src/fx/spray.js",
+    "./fx/aquatic": "./src/fx/aquatic.js",
     "./fx/charms": "./src/fx/charms.js",
     "./fx/impulse": "./src/fx/impulse.js",
     "./fx/impact": "./src/fx/impact.js",

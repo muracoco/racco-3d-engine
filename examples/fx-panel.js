@@ -2,7 +2,7 @@ import "./fx.css";
 
 const sections = [
   ["Projectiles", "plasma", "fluid", "trail", "beam", "chargedBeam"],
-  ["Encounters", "impact", "aura", "environment", "rainbow", "sky", "spray", "charms"],
+  ["Encounters", "impact", "aura", "environment", "rainbow", "sky", "spray", "charms", "aquatic"],
   ["Particles & fields", "particular", "form", "mir"],
   ["Paths & arrays", "tao", "stroke3d", "geo"],
   ["Light & optics", "starglow", "shine", "lux"],
@@ -17,6 +17,7 @@ const entries = {
   sky: ["Sky trails","Distant streaks · Clear foreground"],
   spray: ["Spray","Focus · Foam · Powder · Diamond dust"],
   charms: ["Charms","Actor frame · Camera alignment · Orbit"],
+  aquatic: ["Aquatic", "Water contact · Bioluminescence · Fin wakes"],
   beam: ["Beam","Dark core · Helical arcs · Surface wakes"],
   impact: ["Impact","Meteor descent · Radial detonation"],
   aura: ["Aura","Converging currents · Charge"],

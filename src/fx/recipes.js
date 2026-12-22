@@ -51,3 +51,28 @@ export const particlePresets = presets({
     intensity: 3.2, turbulence: {strength: .21, frequency: 1.7, speed: 4, fadeIn: .2},
   },
 });
+
+// World units. Bursts borrow a fraction of the water or animal velocity.
+export const aquaticPresets = presets({
+  marineSnow: { shape:"box", dimensions:[12,7.6,12], capacity:128, life:12, speed:.035,
+    spread:2.5, stretch:.22, gravity:[0,-.006,0], wind:[.033,-.018,-.012], drag:.22,
+    size:[.004,.014,.01,.003], opacity:[0,.34,.23,0], colors:[0xbde9f8,0xfffbe5,0x88d5eb],
+    turbulence:{strength:.085,frequency:1.6,speed:.34,fadeIn:2} },
+  bioluminescence: {capacity:144, life:1.3, speed:.29, spread:2.9, drag:2.2, stretch:.4,
+    gravity:[0,.05,0], size:[.003,.021,.011,0], opacity:[.2,.95,.42,0], intensity:1.65,
+    colors:[0xbcfffa,0x12eefa,0x047ece], turbulence:{strength:.047,frequency:4,speed:1.7,fadeIn:.35}},
+  microBubble: {capacity:120, life:1.04, speed:.33, spread:1.36, drag:1.8, stretch:.1,
+    gravity:[0,.88,0], size:[.004,.019,.012,0], opacity:[.15,.69,.39,0],
+    colors:[0x7bd6f2,0xf0fffa,0x65cbee], turbulence:{strength:.045,frequency:5,speed:2,fadeIn:.24}},
+  surfaceSplash: {capacity:128, life:.46, speed:2.4, spread:1.23, drag:1.55, stretch:1.9,
+    gravity:[0,-10,0], size:[.014,.023,.011,0], opacity:[.88,.75,.42,0],
+    colors:[0xffffff,0xb4ecfb,0x729ec3], turbulence:{strength:.018,fadeIn:.1}},
+  finWake: {capacity:144, life:.72, speed:.19, spread:2.6, drag:1.45, stretch:3.2,
+    gravity:[0,.05,0], size:[.003,.012,.007,0], opacity:[.21,.58,.28,0],
+    colors:[0xceffff,0x63deee,0x499bc5], turbulence:{strength:.046,frequency:3,speed:1.8,fadeIn:.24}},
+  sandPuff: {capacity:96, life:1.12, speed:.31, spread:1.4, drag:2, stretch:.25, blend:"normal",
+    gravity:[0,-.32,0], size:[.005,.026,.02,0], opacity:[.45,.42,.18,0],
+    colors:[0xffedcd,0xe6c99e,0xb8906d], turbulence:{strength:.025,fadeIn:.45}},
+  waterGlint: {mode:"local",radiance:1.55,width:.008,length:.115,shimmer:.075,
+    directions:[1,.42,1,.42],colors:[0xfff7d7,0xeaffff,0x79ceff]},
+});

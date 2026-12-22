@@ -45,6 +45,7 @@ const studies = {
   chargedBeam: async options => (await import("./examples/fx-combat.js")).charged(options),
   sky: async options => (await import("./examples/fx-combat.js")).sky(options),
   spray: async options => (await import("./examples/fx-combat.js")).spray(options),
+  aquatic: async options => (await import("./examples/fx-combat.js")).aquatic(options),
   charms: async options => (await import("./examples/fx-combat.js")).charms(options),
   beam: async options => (await import("./src/fx/beam.js")).createBeam({...options,
     from:new T.Vector3(-3, -.55, 0),to:new T.Vector3(3,.55,0),waterY:-1.4}),
