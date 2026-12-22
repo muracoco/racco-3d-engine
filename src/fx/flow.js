@@ -184,3 +184,14 @@ export function createFlow(root, capacity, order = 14, dark = false) {
     },
   };
 }
+
+// One luminous filament. Width and energy fall to zero at its trailing end.
+export function streak(flow, head, tail, color, width, energy, seed, curl=0) {
+  flow.line(color,seed);
+  for(let j=0;j<=12;j++){
+    const u=j/12, bend=curl*Math.sin(Math.PI*u);
+    flow.point(head.x+(tail.x-head.x)*u+bend*Math.cos(seed+4*u),
+      head.y+(tail.y-head.y)*u,head.z+(tail.z-head.z)*u+bend*Math.sin(seed+4*u),
+      width*(1-.94*u),energy*(1-u)**1.6,u*3);
+  }
+}

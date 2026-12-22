@@ -598,3 +598,9 @@ changes. Call `simulation.dispose()` to terminate its dedicated worker and
 - **trail / impact**　[Three.js の曲線補間](https://github.com/mrdoob/three.js/blob/r188/src/extras/curves/CatmullRomCurve3.js)を参考に、履歴の間を接線付きで補う。着弾では閃光と飛沫の減衰を分ける。
 - **fluid / plasma**　[薄膜干渉](https://github.com/mrdoob/three.js/blob/r188/src/renderers/shaders/ShaderChunk/iridescence_fragment.glsl.js)を視線角と膜厚による色の近似に利用。[乱流の細かさと負荷](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.visualeffectgraph/Documentation~/Block-Turbulence.md)を踏まえ、プラズマの細部は遠方で弱める。
 - **surface / environment / aura / rainbow**　[水面の視線依存反射](https://github.com/mrdoob/three.js/blob/r188/examples/jsm/objects/WaterMesh.js)と[Filament の局所光減衰](https://github.com/google/filament/blob/main/shaders/src/surface_light_punctual.fs)を参考に、水際の光沢を視線に合わせ、光量や虹色の変化を連続させる。
+
+### Combat accents
+
+- `fx/beam.beamAccents(flow, sparks, ray, id, age, previousAge, chargeSeconds, hue, waterY)` takes a ray with endpoints, radius and life. Use negative age for gathering and keep sampling for 0.42 s after release ends. Budget 450 flow points per ray. Pass a shared Particular pool with zero rate. Its `launch(position, velocity)` copies vectors and returns false when full. Call update once after all births.
+- `fx/impact.drawApproach` continues a falling path backwards during its warning. `fx/flow.streak` draws a tapered decorative trail. Neither adds collision or timing events.
+- `fx/impulse.createImpulse()` accepts trigger(strength, seconds, direction, distance, reach), update(dt), sample(vector), reset() and dispose(). Apply its local displacement only for rendering and restore the camera afterwards. Reset on pause, reduced motion and scene changes.

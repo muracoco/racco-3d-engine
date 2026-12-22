@@ -24,6 +24,7 @@
     "./fx/trail": "./src/fx/trail.js",
     "./fx/presets": "./src/fx/presets.js",
     "./fx/beam": "./src/fx/beam.js",
+    "./fx/impulse": "./src/fx/impulse.js",
     "./fx/impact": "./src/fx/impact.js",
     "./fx/aura": "./src/fx/aura.js",
     "./fx/environment": "./src/fx/environment.js",

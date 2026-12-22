@@ -1,4 +1,4 @@
-import { createFlow, arc, blood, ink, violet, tau } from "./flow.js";
+import { createFlow, streak, arc, blood, ink, violet, tau } from "./flow.js";
 
 export function drawMeteor(
   { a, b, ground: g, impacted, live, hue = violet, radius, age, glow = 1, width, waterY = g.y },
@@ -124,4 +124,17 @@ export function createImpact({ scene, camera, capacity = 12, quality = "ultra", 
       shadow.dispose();
     },
   };
+}
+
+// Extend the locked descent backwards before first contact. No gameplay events.
+export function drawApproach(flow, from, ground, seconds, fallTime, height, width, hue, seed) {
+  const span=from.y-ground.y;
+  if (span<=0 || seconds>=0 || fallTime<=0) return;
+  const u=-seconds/fallTime, max=(height-from.y)/span;
+  if (u>=max) return;
+  const along=v=>({x:from.x+(from.x-ground.x)*v,y:from.y+span*v,z:from.z+(from.z-ground.z)*v});
+  const head=along(u), tail=along(u+.64);
+  const power=Math.min(1,(max-u)*3);
+  streak(flow,head,tail,hue,width*1.15,power*.68,seed,.35);
+  streak(flow,head,tail,arc,width*.26,power,seed);
 }

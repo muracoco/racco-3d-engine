@@ -148,5 +148,11 @@ export function createParticular(options = {}) {
   }
   const effect = mount(scene, mesh, ctrl, tick);
   effect.emit = emit;
+  // Queue exact world-space launch vectors. One upload on the next update, including update(0).
+  effect.launch = (position, velocity) => {
+    if (effect.disposed || count >= limit) return false;
+    birthAt(position, velocity, false);
+    return true;
+  };
   return effect;
 }
