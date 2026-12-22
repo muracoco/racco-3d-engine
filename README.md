@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.0
+# Racco 3D Engine 2.1
 
 Use one Racco 3D Engine runtime per mounted site view or game. The runtime
 owns initialization, fixed updates when requested, and teardown. Enable only
@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.0.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.1.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -111,7 +111,7 @@ async function startPhysics() {
 | `/precompile`、`/pipeline` | `precompileScene` で事前準備。`createRenderPipeline(renderer, scene, camera)` → `await prepare("ultra")` → 毎描画で `render()`。終了時は `runtime.forget(pipeline)` 後に `await pipeline.dispose()` |
 | `/physics`、`/navigation` | `createJoltWorld`、`createNavigation(meshesOrBytes)` を await し、固定更新で各 `step(dt)` を呼ぶ。`/navigation/bake` の `bakeNavigation` は事前生成用 |
 | `/animation`、`/vfx` | `createAnimatedInstances` でキャラクターを生成。`await loadFlipbook(renderer, url)` でプールを作り、`play` と `update(dt, camera)` で再生 |
-| `/fx/<name>` | 粒子、曲面、パス、光学効果、音声解析、残像、空を個別に読み込む。下の [Procedural FX](#procedural-fx) と `/?demo=fx` を参照 |
+| `/fx/<name>` | 粒子、曲面、パス、光学効果、音声解析、残像、空を個別に読み込む。弾・ビーム・衝撃波の作例は [Combat FX](#combat-fx-21)、基本機能は [Procedural FX](#procedural-fx) と `/?demo=fx` を参照 |
 | `/trs`、`/worker` | `loadCore({ packed: true })` と `trsView` を `createTRSBatch` に渡す。別スレッドを使う場合は親の `createWorkerSimulation` と子の `runSimulationWorker` を組み合わせる |
 | `/loaders`、`/decoder`、`/bvh` | `createAssetLoader` で圧縮モデルと KTX2、単独デコードは `MeshoptDecoder`、静的メッシュには `attachStaticBVH` |
 | `/batches`、`/assets`、`/chunks` | `createDetailBatch` で LOD、`createAssetCache` でメモリ予算、`createChunkStream` で周辺のロードと解放 |
@@ -443,6 +443,61 @@ attach `.object` to the supplied `scene`. Omit the scene to parent it
 yourself. Update exposed uniforms such as `sparks.intensity.value` in
 place. Do not dispose shared light, texture, source, audio or pass inputs
 with the effect. Each handle supports repeated `dispose()`.
+
+### Combat FX (2.1)
+
+Open `/?demo=fx&effect=plasma&quality=ultra` for the eight combat studies.
+Enable only what the view uses. With an existing runtime, scene and camera
+using the TSL renderer above, this launches a cosmetic round.
+
+```js
+const effects = runtime.scope();
+const plasma = await runtime.enable(async () => {
+  const { createPlasma } = await import("racco-3d-engine/fx/plasma");
+  return createPlasma({ scene, camera, quality: "ultra", capacity: 64 });
+}, effects);
+const shot = plasma.emit({
+  preset: "dark-lightning", position: [-3, 0, 0], velocity: [3, 0, 0],
+  radius: .35, life: 2, color: 0x8620ff, intensity: 1.5,
+  turbulence: 1.2, trail: true
+});
+// In the existing frame loop, after camera.updateMatrixWorld(), before rendering
+plasma.update(dtSeconds);
+// On exit or quality change, call effects.dispose().
+```
+
+Positions use world units and velocities use units per second. Both volley
+factories accept arrays or Vector3s and copy them on emission. A full pool
+returns null. Call `shot?.stop()` to end a flight early. Pass
+`clearance: true` for first-person shots or set `clearance: {start: 1.6, end: 3.6}`.
+The fade uses the smaller distance from origin and eye. Supply `reducedMotion`
+to suppress secondary motion. The simulation retains all hit decisions.
+
+| Import under `racco-3d-engine/fx/` | Entry and controls |
+| --- | --- |
+| plasma | createPlasma, presets pressure, fire, storm, blade, gold, void, dark-lightning |
+| fluid | createFluid, same emit/update interface, presets bubble, rainbow, tide, sea. Charge ranges from 0 to 1 |
+| presets | plasmaPresets and fluidPresets, data only |
+| projectile | shotReveal(position, origin, eye, start, end) and shotRadius(radius, travel, reveal) |
+| trail | createTrail({scene,camera,source,color,radius}) follows a mutable Vector3 |
+| beam | createBeam({scene,camera,from,to,radius,hue,twist,waterY}) reads two Vector3s. Set ray.live to false to telegraph. Omit waterY for an airborne beam |
+| impact | createImpact({scene,camera}). Call emit({position,from,radius,color}) with Vector3s. Omit from for immediate detonation |
+| aura | createAura({scene,source,kind,color,radius,period}) follows a Vector3. Choose charge, awaken, block or unlock |
+| environment | createTides({scene,onWake}) uses the XZ plane at y=0. Call emit(kind,position,color,{end,contact,follow,water}). See tidePresets for 13 event names. onWake(water,event,position) bridges into the host water simulation |
+| rainbow | createRainbow({scene,camera,colors}). Call draw(seconds,origin,left,right,forward,progress,reduced) with Vector3 anchors and up to 14 progress values from 0 to 1 |
+| flow, surface | createFlow and makeSurface expose the shared ribbon and water strand batches for custom choreography |
+
+Call update(dtSeconds) once per frame except for explicitly drawn batches and rainbow.
+The host owns input vectors, scene, camera and water. Dispose the scope on exit.
+For authoritative shots use createPlasmaBatch(scene,capacity,camera) or
+createWaterFlight(scene,capacity,clockUniform). Call reset(), begin(elapsedSeconds,
+reducedMotion), add(packet, history, radius, elapsedSeconds, travel, reducedMotion)
+per visible shot, then flush() once. Keep one history object with a numeric seed
+per flight. Packets use position and velocity Vector3s, plus the fields of the
+chosen preset. The fluid batch borrows your clock uniform. Advance it yourself
+or supply dtSeconds as the third begin argument. See examples/fx-combat.js for
+live studies using the high-level interface.
+
 
 ### Public modules
 

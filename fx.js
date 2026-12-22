@@ -39,6 +39,16 @@ async function optics(name, options) {
 }
 
 const studies = {
+  plasma: async options => (await import("./examples/fx-combat.js")).volley(options,"plasma"),
+  fluid: async options => (await import("./examples/fx-combat.js")).volley(options,"fluid"),
+  trail: async options => (await import("./examples/fx-combat.js")).trail(options),
+  beam: async options => (await import("./src/fx/beam.js")).createBeam({...options,
+    from:new T.Vector3(-3, -.55, 0),to:new T.Vector3(3,.55,0),waterY:-1.4}),
+  impact: async options => (await import("./examples/fx-combat.js")).impacts(options),
+  aura: async options => (await import("./src/fx/aura.js")).createAura({...options,
+    source:new T.Vector3(0,-1,0),kind:"charge",radius:2}),
+  environment: async options => (await import("./examples/fx-combat.js")).tides(options),
+  rainbow: async options => (await import("./examples/fx-combat.js")).rainbow(options),
   soundKeys: async options => (await import("./examples/fx-space.js")).audio(options),
   echospace: async options => (await import("./examples/fx-space.js")).echoes(options),
   horizon: async options => (await import("./examples/fx-space.js")).sky(options),

@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.0
+# Racco 3D Engine 2.1
 
 - Use **one common racco-3d-engine runtime per mounted app**. Initialize with createRuntime() from /runtime. Let that owner manage optional fixed timing, renderer scopes, activation and disposal. Reset on pause, dispose on permanent exit and release device-specific scopes on replacement. Do not assemble independent engine lifecycles or copy engine code into apps.
 - Activate features through the same owner. Use runtime.enable with dynamic imports for optional modules and runtime.own for synchronous disposables. Unused features must add zero requests. Static browser builds may project modules from the single pinned dependency.
@@ -17,3 +17,9 @@
 - Use TSL and `WebGPURenderer` for both native WebGPU and the WebGL2 backend (`forceWebGL: true`). Use the application's clock, update FX once per presentation with elapsed seconds, and keep simulation deterministic. Do not start a second renderer or animation loop.
 - Select the quality at construction. Replace the feature scope when changing quality or renderer. Dispose owned GPU resources, history, audio taps and passes, never the caller's light, textures, scene pass, source meshes or AudioContext. Use a single final render per frame.
 - For FX changes run the affected study in `/?demo=fx&effect=<name>`, including the TSL WebGL2 route. Verify the cube loads no FX chunks. See README for case-sensitive subpaths, parameter units and integration examples.
+
+## Combat FX 2.1
+
+- Start with the factories documented under Combat FX in README. Reuse the same renderer and runtime scope. Keep entity IDs, attack timing, contacts, and game-specific color selection in the consumer.
+- Use the batch interface for simulated rounds. Never advance the same shot in both a game loop and a cosmetic volley. Apply shotReveal only to rendering. Keep the lightweight projectile math free of rendering imports.
+- Keep each study independently selectable in FX Studio. Verify feature disposal and a packed consumer when moving rendering code across repositories.

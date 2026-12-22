@@ -1,6 +1,8 @@
 import "./fx.css";
 
 const sections = [
+  ["Projectiles", "plasma", "fluid", "trail", "beam"],
+  ["Encounters", "impact", "aura", "environment", "rainbow"],
   ["Particles & fields", "particular", "form", "mir"],
   ["Paths & arrays", "tao", "stroke3d", "geo"],
   ["Light & optics", "starglow", "shine", "lux"],
@@ -8,6 +10,14 @@ const sections = [
 ];
 
 const entries = {
+  plasma: ["Plasma","Six spectral cores · Advected wakes"],
+  fluid: ["Fluid","Bubble films · Tidal helix · Coral fans"],
+  trail: ["Trail","History sampled in world space"],
+  beam: ["Beam","Dark core · Helical arcs · Surface wakes"],
+  impact: ["Impact","Meteor descent · Radial detonation"],
+  aura: ["Aura","Converging currents · Charge"],
+  environment: ["Tides","Arrival · Shield break · Defeat"],
+  rainbow: ["Rainbow","Prismatic currents · Twin receivers"],
   particular: ["Particular", "Ring emitter · Curl turbulence · Secondary spray"],
   form: ["Form", "Hex lattice · Moving spherical repulsor"],
   mir: ["Mir", "Ridged fractal terrain · Surface normals"],
@@ -88,7 +98,7 @@ export function createPanel(canvas) {
     $("name").textContent = entries[name][0];
     $("caption").textContent = entries[name][1];
     $("path").textContent = "racco-3d-engine/fx/"+name;
-    $("counter").textContent = number(name)+" / 12";
+    $("counter").textContent = number(name)+" / "+names.length;
     canvas.setAttribute("aria-label", entries[name][0] + " — drag to orbit, scroll to zoom");
     for (const button of main.querySelectorAll("[data-fx]")) {
       button.setAttribute("aria-pressed", String(name === button.dataset.fx));
