@@ -658,3 +658,16 @@ waterGlint at a wave contact, microBubble below it, sandPuff at the bed and
 bioluminescence at night. For continuous snow use aquaticPresets.marineSnow
 from /fx/recipes with createParticular and a low rate. Hide fx.object during
 auxiliary passes. reset() releases the lazy pools. Dispose the owner on exit.
+
+### Optional WebGPU frame diagnostics and culling
+
+Import `createQueueTimer` and `createVisibilityHints` from
+`racco-3d-engine/webgpu/frame` only on native WebGPU. Own both objects in
+the renderer scope. The timer requires the optional timestamp-query feature
+and reports an interval in milliseconds including queue waits. Never add it
+to CPU time. Register immutable Three.js Box3 arrays per course. Submit camera
+and shadow frusta with their shared world origin. Each returned Uint32 entry
+packs one-based candidate plane indices in the low and high nibbles. Zero
+means unknown. Always check the current plane before rejecting a box, then
+use normal CPU frustum tests for remaining instances. Small or overflowing
+batches can use the original CPU path. No render step awaits GPU results.
