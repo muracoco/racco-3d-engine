@@ -1,9 +1,14 @@
 // TSL render graph helpers. The caller supplies the nodes, scheduling callback
 // and scratch pyramid, so no renderer, textures or frame state are retained.
-export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass }) {
+export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass, localLight = false }) {
   if (levels.length < 2) throw new RangeError('Two or more bloom levels required');
-  const { vec2, vec3, texture, screenUV: uv, luminance, mix } = N;
-  const read = (t, p = uv) => texture(t.texture, p).rgb;
+  const { vec2, vec3, vec4, texture, screenUV: uv, luminance, mix } = N;
+  // Optionally carry compressed scene luminance in the unused alpha lane.
+  // It must come from the pre-threshold image, independent of emissive FX.
+  const read = (t, p = uv) => {
+    const rgba = texture(t.texture, p);
+    return !localLight || t === source ? rgba.rgb : rgba;
+  };
   function cross(t, stride, diagonal) {
     const d = vec2(stride).div(size);
     const pair = v => read(t, uv.add(v)).add(read(t, uv.sub(v)));
@@ -16,12 +21,15 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass 
   for (const [i, [target]] of levels.entries()) {
     let c = mix(read(previous), cross(previous, 2 ** i, true), .65);
     if (i === 0) {
+      const guide = localLight ? luminance(c).max(0) : null;
       c = c.add(emissive).clamp(0, 64);
       const l = luminance(c), excess = l.sub(threshold);
       const knee = excess.add(.5).clamp().pow(2).mul(.5);
       c = c.mul(knee.max(excess).div(l.max(.001)));
+      if (localLight) c = vec4(c, guide.div(guide.add(1)));
     }
-    pass(target, c);
+    if (localLight) pass(target, c, true);
+    else pass(target, c);
     previous = target;
   }
   // Reconstruct coarse to fine. A single fetch feeds the full-size composite.
@@ -29,7 +37,10 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass 
     const [fine, target] = levels[i];
     const stride = 2 ** (i + 1);
     const halo = cross(previous, stride * 1.75, true);
-    pass(target, mix(cross(fine, stride * 1.35, false), halo, i === 0 ? .48 : .375));
+    const detail = cross(fine, stride * 1.35, false);
+    const combined = mix(detail, halo, i === 0 ? .48 : .375);
+    if (localLight) pass(target, vec4(combined.rgb, mix(detail.a, halo.a, .80)), true);
+    else pass(target, combined);
     previous = target;
   }
   // Six rays. Bake the aperture and energy weights once in JS rather than
@@ -39,12 +50,15 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass 
     const a = Math.PI / 3 * i + .25;
     const dir = vec2(Math.cos(a), Math.sin(a)).div(size);
     for (const [radius, strength] of [[3, .52], [11, .31], [28, .17]]) {
-      const c = read(previous, uv.add(dir.mul(radius)));
+      const c = read(previous, uv.add(dir.mul(radius))).rgb;
       const peak = c.r.max(c.g).max(c.b);
       rays = rays.add(c.mul(peak.smoothstep(.32, 1.8)).mul(strength));
     }
   }
-  return { glow: read(previous), rays: rays.mul(.018).min(.45) };
+  const resolved = read(previous);
+  const result = { glow: resolved.rgb, rays: rays.mul(.018).min(.45) };
+  if (localLight) result.guide = resolved.a;
+  return result;
 }
 
 // Symmetric depth pairs reject the first-order slope of a plane. A ramp
