@@ -37,3 +37,20 @@ export function directOutput(THREE, T, material, source, toneMapping) {
     return this.premultipliedAlpha ? this.setupPremultipliedAlpha(builder, rgba) : rgba;
   };
 }
+
+// IEC 61966-2-1 transfer only. Tone mapping, gamut and alpha are independent.
+// Use these nodes for raw byte maps or a linear UNORM writer. An sRGB
+// texture view / renderer output shader already performs the conversion.
+export const srgbToLinear = x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+export const linearToSrgb = x => x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055;
+
+export function decodeSrgb(T, rgb) {
+  const c = rgb.max(0);
+  return T.mix(c.add(.055).div(1.055).pow(2.4), c.div(12.92), T.step(c, T.vec3(.04045)));
+}
+
+export function encodeSrgb(T, rgb, writerEncodes = false) {
+  if (writerEncodes) return rgb;
+  const c = rgb.max(0);
+  return T.mix(c.pow(1 / 2.4).mul(1.055).sub(.055), c.mul(12.92), T.step(c, T.vec3(.0031308)));
+}

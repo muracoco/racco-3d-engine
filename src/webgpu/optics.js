@@ -1,11 +1,14 @@
 // TSL render graph helpers. The caller supplies the nodes, scheduling callback
 // and scratch pyramid, so no renderer, textures or frame state are retained.
-export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass, localLight = false }) {
+export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass, localLight = false, resolved = null }) {
   if (levels.length < 2) throw new RangeError('Two or more bloom levels required');
   const { vec2, vec3, vec4, texture, screenUV: uv, luminance, mix } = N;
   // Optionally carry compressed scene luminance in the unused alpha lane.
   // It must come from the pre-threshold image, independent of emissive FX.
   const read = (t, p = uv) => {
+    // A history texture changes role every frame. Keep its reference node
+    // rather than capturing one side of the ping-pong pair at graph setup.
+    if (resolved && t === source) return resolved.sample(p).rgb;
     const rgba = texture(t.texture, p);
     return !localLight || t === source ? rgba.rgb : rgba;
   };
@@ -21,8 +24,8 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
   for (const [i, [target]] of levels.entries()) {
     let c = mix(read(previous), cross(previous, 2 ** i, true), .65);
     if (i === 0) {
-      const guide = localLight ? luminance(c).max(0) : null;
-      c = c.add(emissive).clamp(0, 64);
+      const guide = localLight ? luminance(resolved ? texture(source.texture, uv).rgb : c).max(0) : null;
+      c = (resolved ? c : c.add(emissive)).clamp(0, 64);
       const l = luminance(c), excess = l.sub(threshold);
       const knee = excess.add(.5).clamp().pow(2).mul(.5);
       c = c.mul(knee.max(excess).div(l.max(.001)));
@@ -55,9 +58,9 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
       rays = rays.add(c.mul(peak.smoothstep(.32, 1.8)).mul(strength));
     }
   }
-  const resolved = read(previous);
-  const result = { glow: resolved.rgb, rays: rays.mul(.018).min(.45) };
-  if (localLight) result.guide = resolved.a;
+  const reconstructed = read(previous);
+  const result = { glow: reconstructed.rgb, rays: rays.mul(.018).min(.45) };
+  if (localLight) result.guide = reconstructed.a;
   return result;
 }
 
