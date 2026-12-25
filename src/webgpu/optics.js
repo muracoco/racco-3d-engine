@@ -83,3 +83,16 @@ export function contactBands(N, { depthAt, size, radius = 1 }) {
   }
   return vec2(band(.22, false), band(1, true)).mul(.5).mul(z.smoothstep(55, 155).oneMinus());
 }
+
+// Perspective reprojection. Pack linear eye distance in a floating-point
+// history alpha lane. Reject disoccluded surfaces before colour clipping,
+// including old samples that happen to have the same luminance as the snow.
+export function depthHistory(N, { current, previous, expectedDepth, depth, minColor, maxColor, weight }) {
+  const error = previous.a.sub(expectedDepth).abs().div(expectedDepth.max(1));
+  const sameSurface = error.smoothstep(.008, .055).oneMinus();
+  const change = N.luminance(current.sub(previous.rgb).abs());
+  const stable = change.smoothstep(.08, .42).mul(.84).oneMinus();
+  const bounded = previous.rgb.clamp(minColor, maxColor);
+  const blend = weight.mul(sameSurface).mul(stable).clamp(0, .92);
+  return N.vec4(N.mix(current, bounded, blend), depth.clamp(0, 65504));
+}
