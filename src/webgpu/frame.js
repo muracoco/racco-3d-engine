@@ -71,7 +71,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 // Each array of immutable boxes has one stable slot range. A single pending
 // readback is shared across all batches. Revalidate every rejection even if
 // a camera cut or a rebase happened while the result was in flight.
-export function createVisibilityHints(device, capacity=16384) {
+export function createVisibilityHints(device, capacity=16384, trace=null) {
   const offsets=new WeakMap(), hints=new Uint32Array(capacity);
   const planes=new Float32Array(48);
   let count=0, pending=false, closed=false, uploaded=0;
@@ -85,6 +85,18 @@ export function createVisibilityHints(device, capacity=16384) {
   const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
     entries:[boxes,input,output].map((buffer,binding)=>({binding,resource:{buffer}}))});
   return {
+    // Execute one real workgroup under the loading cover. Leave the CPU
+    // hint stream untouched. submit() overwrites the whole used prefix.
+    prime() {
+      if (closed || uploaded || pending) return;
+      const encoder=device.createCommandEncoder();
+      const pass=encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0,bind);
+      pass.dispatchWorkgroups(1);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    },
     register(list) {
       if(closed || !list.length || count+list.length>capacity && !offsets.has(list)) return null;
       if(offsets.has(list)) return offsets.get(list);
@@ -109,7 +121,8 @@ export function createVisibilityHints(device, capacity=16384) {
       }
       device.queue.writeBuffer(input,0,planes);
       const encoder=device.createCommandEncoder();
-      const pass=encoder.beginComputePass();
+      const writes=trace?.stamp('visibility');
+      const pass=encoder.beginComputePass(writes ? {timestampWrites:writes} : undefined);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0,bind);
       pass.dispatchWorkgroups(Math.ceil(n/64));
