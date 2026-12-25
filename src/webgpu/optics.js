@@ -1,6 +1,6 @@
 // TSL render graph helpers. The caller supplies the nodes, scheduling callback
 // and scratch pyramid, so no renderer, textures or frame state are retained.
-export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass, localLight = false, resolved = null }) {
+export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass, localLight = false, resolved = null, guideSource = null, exposure = null }) {
   if (levels.length < 2) throw new RangeError('Two or more bloom levels required');
   const { vec2, vec3, vec4, texture, screenUV: uv, luminance, mix } = N;
   // Optionally carry compressed scene luminance in the unused alpha lane.
@@ -26,10 +26,12 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
     if (i === 0) {
       const guide = localLight ? luminance(resolved ? texture(source.texture, uv).rgb : c).max(0) : null;
       c = (resolved ? c : c.add(emissive)).clamp(0, 64);
-      const l = luminance(c), excess = l.sub(threshold);
+      const sceneL = luminance(c);
+      const l = exposure ? sceneL.mul(exposure) : sceneL;
+      const excess = l.sub(threshold);
       const knee = excess.add(.5).clamp().pow(2).mul(.5);
       c = c.mul(knee.max(excess).div(l.max(.001)));
-      if (localLight) c = vec4(c, guide.div(guide.add(1)));
+      if (localLight) c = vec4(c, guideSource ? texture(guideSource, uv).a : guide.div(guide.add(1)));
     }
     if (localLight) pass(target, c, true);
     else pass(target, c);
@@ -55,7 +57,8 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
     for (const [radius, strength] of [[3, .52], [11, .31], [28, .17]]) {
       const c = read(previous, uv.add(dir.mul(radius))).rgb;
       const peak = c.r.max(c.g).max(c.b);
-      rays = rays.add(c.mul(peak.smoothstep(.32, 1.8)).mul(strength));
+      const brightness = exposure ? peak.mul(exposure) : peak;
+      rays = rays.add(c.mul(brightness.smoothstep(.32, 1.8)).mul(strength));
     }
   }
   const reconstructed = read(previous);

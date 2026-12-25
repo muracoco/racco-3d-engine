@@ -1,0 +1,154 @@
+import { createResourceScope } from '../resources.js';
+
+// One front-to-back work item per ray. The first interval starts at the
+// eye. Logarithmic sample locations are the far ends of the intervals.
+// Local extinction is achromatic. Store *only* its additional optical
+// depth in A, so RGB transmittance is recoverable without a second grid.
+export function createLocalAir(T,N,air,{
+  width=96,height=54,depth=24,near=.5,far=260,
+  sample, phase, history=true,
+}={}) {
+  if (![width,height,depth].every(x=>Number.isInteger(x)&&x>=2) ||
+      !(near>0 && far>near) || typeof sample!=='function') throw Error('Invalid local atmosphere');
+  const {vec2,vec3,vec4,float,int,uniform}=N;
+  const owner=createResourceScope();
+  const step=Math.log2(far/near)/(depth-1);
+  const endpoint=i=>float(i).mul(step).exp2().mul(near);
+  // Accumulated radiance lives at interval ends, but incident history
+  // lives at midpoints. The first cell is excluded from reprojection.
+  const midpoint=(1+2**(-step))*.5;
+  const indexAt=d=>d.max(near).div(near).log2().div(step).clamp(0,depth-1);
+  function volume(name){
+    const t=owner.own(new T.Storage3DTexture(width,height,depth));
+    t.type=T.HalfFloatType;t.format=T.RGBAFormat;t.generateMipmaps=false;
+    t.name=name;
+    return t;
+  }
+  const integral=volume('Local atmosphere / S, local optical depth');
+  const incident=history?[volume('Incident A'),volume('Incident B')]:[];
+  const inverse=uniform(new T.Matrix4()),rotation=uniform(new T.Matrix4());
+  const previous=uniform(new T.Matrix4()),previousEye=uniform(new T.Vector3());
+  const drift=uniform(new T.Vector3()),valid=uniform(0);
+  const {extinction,scatter,columnAt,illumination}=air.clear;
+  const scatteringPhase=phase??(()=>float(1));
+  let index=0,ready=false;
+  function kernel(write){
+    return owner.own(N.Fn(()=>{
+      const id=int(N.instanceIndex), xy=N.ivec2(id.mod(int(width)),id.div(int(width)));
+      const uv=vec2(xy).add(.5).div(vec2(width,height));
+      const v=inverse.mul(vec4(uv.mul(vec2(2,-2)).add(vec2(-1,1)),1,1));
+      const ray=rotation.mul(vec4(v.xyz.normalize(),0)).xyz.toVar();
+      const S=vec3(0).toVar(),tr=vec3(1).toVar(),tau=float(0).toVar();
+      const lo=float(0).toVar(),column=float(0).toVar();
+      const light=illumination(ray), angular=scatteringPhase(ray).toVar();
+      const ambient=light.ambient.toVar(),solar=light.direct.toVar();
+      N.Loop(depth,({i})=>{
+        const hi=endpoint(i).toVar(), len=hi.sub(lo).toVar();
+        const mid=lo.add(len.mul(.5)), p=air.eye.add(ray.mul(mid)).toVar();
+        const cell=sample(p,ray,len);
+        const density=cell.density.max(0).toVar();
+        const visibility=cell.sun.clamp().toVar();
+        const incoming=air.irradiance.mul(visibility).toVar();
+        const at=N.ivec3(xy,i);
+        if(history){
+          // Only the unphased solar incident field has a history. Local
+          // emitters, view phase and the pixel termination depth never do.
+          // A newly occluded sample must go dark immediately.
+          N.If(valid.greaterThan(0).and(density.greaterThan(1e-5))
+            .and(visibility.greaterThan(.01)).and(mid.greaterThan(Math.max(3,near))),()=>{
+            const old=p.sub(previousEye).sub(drift);
+            const clip=previous.mul(vec4(old,0)), distance=old.length();
+            const tc=clip.xy.div(clip.w.max(.0001)).mul(vec2(.5,-.5)).add(.5);
+            const displacement=tc.sub(uv).length();
+            const allowed=tc.min(tc.oneMinus());
+            N.If(clip.w.greaterThan(0).and(allowed.x.min(allowed.y).greaterThan(0))
+              .and(distance.lessThanEqual(far)).and(displacement.lessThan(.05)),()=>{
+              const coord=vec3(tc,indexAt(distance.div(midpoint)).add(.5).div(depth));
+              const oldLight=N.texture3DLevel(incident[1-write],coord,0);
+              const weight=displacement.smoothstep(.006,.05).oneMinus()
+                .mul(oldLight.a.sub(density).abs().div(density.max(.0001)).smoothstep(.15,.65).oneMinus())
+                .mul(oldLight.rgb.sub(incoming).length().div(incoming.length().max(.02)).smoothstep(.08,.4).oneMinus());
+              incoming.assign(N.mix(incoming,oldLight.rgb,weight.mul(.68)));
+            });
+          });
+          N.textureStore(incident[write],at,vec4(incoming,density));
+        }
+        // Add the clear optical column and the local source *before*
+        // integration. Visibility attenuates only directional irradiance.
+        const hiColumn=columnAt(ray,hi).toVar(), dc=hiColumn.sub(column).max(0).toVar();
+        const local=density.mul(len).toVar(), depthRGB=extinction.mul(dc).add(local);
+        const clearFlux=ambient.mul(cell.openness.clamp()).add(solar.mul(visibility));
+        const extra=cell.ambient.add(incoming.mul(angular)).mul(cell.albedo.clamp()).mul(local);
+        const energy=clearFlux.mul(scatter).mul(dc).add(extra);
+        const Tseg=depthRGB.negate().exp().toVar();
+        const weight=N.mix(depthRGB.mul(-.5).add(1),Tseg.oneMinus().div(depthRGB.max(1e-9)),N.step(.001,depthRGB));
+        S.addAssign(tr.mul(energy).mul(weight));
+        tr.mulAssign(Tseg);tau.addAssign(local);
+        N.textureStore(integral,at,vec4(S,tau));
+        lo.assign(hi);column.assign(hiColumn);
+      });
+    })().compute(width*height).setName('Local atmosphere / '+write));
+  }
+  const kernels=history?[kernel(0),kernel(1)]:[kernel(0)];
+  function read(distance,uv) {
+    // Endpoint interpolation is linear in metres, not in view Z or log Z.
+    const k=indexAt(distance).floor(),a=endpoint(k);
+    const t=distance.div(a).sub(1).div(2**step-1).clamp();
+    const coord=vec3(uv,k.add(t).add(.5).div(depth));
+    return N.texture3DLevel(integral,coord,0).mul(distance.div(near).clamp());
+  }
+  // The clear interval beyond the local grid is (S_b-S_a)/T_a, T_b/T_a.
+  // Multiplying by T_local = T_a exp(-tau) cancels the division exactly.
+  // Sky already contains its clear-air path and needs the same subtraction.
+  function transport(delta,uv,sky=null) {
+    const distance=delta.length().max(.00001);
+    const d=distance.min(far),local=read(d,uv), trans=local.a.negate().exp();
+    const dir=delta.div(distance);
+    const {ambient,direct}=illumination(dir);
+    const source=ambient.add(direct).mul(scatter).div(extinction.max(1e-9));
+    const Ta=extinction.mul(columnAt(dir,d)).negate().exp();
+    const Tb=extinction.mul(columnAt(dir,distance)).negate().exp();
+    // The sky table already contains clear-air radiance at infinity.
+    const end=sky?sky.select(vec3(1),Tb):Tb;
+    return {S:local.rgb.add(Ta.sub(end).mul(source).mul(trans)),T:end.mul(trans)};
+  }
+  return {
+    integral,incident,transport,
+    size:[width,height,depth],bytes:width*height*depth*8*(1+incident.length),
+    // Test the actual allocations while still under the load cover. Pop
+    // both scopes synchronously, before yielding to any other device user.
+    async allocate(renderer){
+      const device=renderer.backend.device;
+      device.pushErrorScope('out-of-memory');
+      device.pushErrorScope('validation');
+      let validation,memory;
+      try{
+        renderer.initTexture(integral);
+        for(const t of incident)renderer.initTexture(t);
+      }finally{
+        validation=device.popErrorScope();memory=device.popErrorScope();
+      }
+      const errors=await Promise.all([validation,memory]);
+      return !errors.some(Boolean);
+    },
+    begin(camera,projection,continuous,advection){
+      inverse.value.copy(projection).invert();rotation.value.copy(camera.matrixWorld);
+      valid.value=ready&&continuous?1:0;
+      drift.value.copy(advection);
+    },
+    draw(renderer){renderer.compute(kernels[index]);},
+    commit(camera,projection,eye,save){
+      ready=save;
+      if(!save)return;
+      previous.value.multiplyMatrices(projection,camera.matrixWorldInverse);
+      previousEye.value.copy(eye);
+      if(history)index=1-index;
+    },
+    reset(){ready=false;valid.value=0;},
+    warm(renderer){
+      valid.value=0;ready=false;
+      for(const k of kernels) renderer.compute(k);
+    },
+    dispose:owner.dispose
+  };
+}

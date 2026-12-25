@@ -84,3 +84,67 @@ export function hdrHistory(N, {
     });
   })();
 }
+
+// Advect a premultiplied bank, not the composited sky. Borrow two equal MRTs.
+// RGBA = radiance + transmission. Second attachment = radial first moment,
+// transmission, opaque radial limit and caller diagnostics. Publish only on
+// success, keeping the bindings live even when a material outlives a frame.
+export function cloudHistory(T,N,targets){
+  if(targets.length!==2 || targets[0]===targets[1] ||
+    targets.some(t=>t.textures?.length!==2))throw Error('Cloud history needs two independent MRTs');
+  const current=N.texture(targets[0].textures[0]),geometry=N.texture(targets[0].textures[1]);
+  const past=N.texture(targets[1].textures[0]),oldGeometry=N.texture(targets[1].textures[1]);
+  const valid=N.uniform(0),rotation=N.uniform(new T.Matrix4()),translation=N.uniform(new T.Vector3());
+  const sun=new T.Vector3(),lastEye=new T.Vector3();
+  let index=0,ready=false,power=0,width,height;
+  function bind(){
+    const write=targets[index],read=targets[1-index];
+    current.value=write.textures[0];geometry.value=write.textures[1];
+    past.value=read.textures[0];oldGeometry.value=read.textures[1];
+  }
+  function resolve(value,ray,metres,limit,uv){
+    const result=value.toVar();
+    N.If(valid.greaterThan(0).and(value.a.lessThan(.9999)),()=>{
+      const delta=translation.add(ray.mul(metres));
+      const clip=rotation.mul(N.vec4(delta,0));
+      const q=clip.xy.div(clip.w.max(.001)).mul(N.vec2(.5,-.5)).add(.5);
+      const edge=q.min(q.oneMinus());
+      N.If(clip.w.greaterThan(0).and(edge.x.min(edge.y).greaterThan(0)),()=>{
+        const g=oldGeometry.sample(q).level(0),h=past.sample(q).level(0);
+        const shift=q.sub(uv).length().smoothstep(.015,.10).oneMinus();
+        const disjoint=g.r.sub(delta.length()).abs().div(metres.max(120)).smoothstep(.04,.12);
+        const depth=g.b.sub(limit).abs().div(limit.max(50)).smoothstep(.014,.055);
+        const weight=valid.mul(shift).mul(disjoint.max(depth).oneMinus())
+          .mul(g.g.sub(value.a).abs().smoothstep(.045,.25).oneMinus());
+        const room=value.abs().mul(.24).add(.022);
+        result.assign(N.mix(value,h.clamp(value.sub(room),value.add(room)),weight));
+      });
+    });
+    return result;
+  }
+  return {current,geometry,valid,resolve,
+    get target(){return targets[index];},
+    begin(eye,advection,light,intensity,continuous){
+      bind();
+      translation.value.copy(eye).sub(lastEye).sub(advection);
+      const change=light.distanceTo(sun)*8+Math.abs(power-intensity);
+      valid.value=ready&&continuous&&width===targets[0].width&&height===targets[0].height
+        ? .78*Math.max(0,1-change*4) : 0;
+    },
+    commit(camera,projection,eye,light,intensity,save){
+      ready=save;
+      if(!save)return;
+      width=targets[0].width;height=targets[0].height;
+      rotation.value.multiplyMatrices(projection,camera.matrixWorldInverse);
+      lastEye.copy(eye);sun.copy(light);power=intensity;
+      index=1-index;
+    },
+    reset(){ready=false;valid.value=0;},
+    warm(draw){
+      valid.value=0;ready=false;
+      const initial=index;
+      try {for(index=0;index<2;index++){bind();draw();}}
+      finally {index=initial;bind();}
+    }
+  };
+}

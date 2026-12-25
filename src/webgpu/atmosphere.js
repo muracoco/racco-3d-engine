@@ -85,13 +85,18 @@ export function createAtmosphere(T, N, state, {
     .add(aerosol.mul(.91).mul(altitudeM.div(-1200).exp()));
   const extinction = scatter.add(aerosol.mul(.09).mul(altitudeM.div(-1200).exp()))
     .add(absorption.mul(altitudeM.sub(25000).abs().div(15000).oneMinus().max(0)));
-  function evaluate(dir, distance) {
+  function columnAt(dir, distance) {
     const x = dir.y.mul(distance).div(-4000).clamp(-12, .45);
-    const column = distance.mul(x.mul(.25).exp().add(x.mul(.75).exp())).mul(.5);
+    return distance.mul(x.mul(.25).exp().add(x.mul(.75).exp())).mul(.5);
+  }
+  function illumination(dir) {
     const mu = dir.dot(sun).clamp(-1, 1);
     const forward = mu.mul(-1.2).add(1.36).pow(-1.5).mul(.038);
-    const source = skyAt(dir).mul(.78).add(irradiance.mul(forward).mul(dark.oneMinus()));
-    return { ...segment(N, extinction, scatter, source, column), column };
+    return { ambient:skyAt(dir).mul(.78), direct:irradiance.mul(forward).mul(dark.oneMinus()) };
+  }
+  function evaluate(dir, distance) {
+    const column = columnAt(dir,distance), {ambient,direct} = illumination(dir);
+    return { ...segment(N, extinction, scatter, ambient.add(direct), column), column };
   }
   const grid = gridCamera && frustum(N,T,owner,gridCamera,gridFar,evaluate,extinction);
   function airAt(delta, coord, metres = delta.length()) {
@@ -116,6 +121,7 @@ export function createAtmosphere(T, N, state, {
   }
   return {
     ...state, beam, skyAt, update, airAt, grid, applyAir, composeAir,
+    clear: { extinction, scatter, columnAt, illumination },
     segment: (t, s, J, d) => segment(N, t, s, J, d),
     tables: { transmittance: trans.target, multiple: multi.target, skyView: sky.target },
     dispose: owner.dispose,
