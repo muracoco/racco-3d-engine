@@ -21,6 +21,7 @@
     "./webgpu/temporal": "./src/webgpu/temporal.js",
     "./webgpu/occlusion": "./src/webgpu/occlusion.js",
     "./webgpu/output": "./src/webgpu/output.js",
+    "./webgpu/landscape": "./src/webgpu/landscape.js",
     "./webgpu/lighting": "./src/webgpu/lighting.js",
     "./webgpu/irradiance": "./src/webgpu/irradiance.js",
     "./webgpu/atmosphere": "./src/webgpu/atmosphere.js",
