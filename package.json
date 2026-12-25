@@ -15,6 +15,7 @@
     "./chunks": "./src/chunks.js",
     "./pipeline": "./src/pipeline.js",
     "./webgpu/frame": "./src/webgpu/frame.js",
+    "./webgpu/optics": "./src/webgpu/optics.js",
     "./navigation": "./src/navigation/detour.js",
     "./navigation/bake": "./src/navigation/bake.js",
     "./animation": "./src/animation.js",

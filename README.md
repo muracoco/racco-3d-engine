@@ -671,3 +671,7 @@ packs one-based candidate plane indices in the low and high nibbles. Zero
 means unknown. Always check the current plane before rejecting a box, then
 use normal CPU frustum tests for remaining instances. Small or overflowing
 batches can use the original CPU path. No render step awaits GPU results.
+
+### Screen-space optics
+
+Import `hdrPyramid` and `contactBands` from `racco-3d-engine/webgpu/optics` inside a renderer feature. Pass the Three.js TSL namespace as the first argument. The graph borrows all resources. Supply `hdrPyramid` with a linear HDR source target, an emissive RGB node, full viewport size and threshold nodes, and pairs of distinct, bilinear HDR targets starting at half resolution and halving per level. The supplied `pass(target, rgb)` callback must preserve order. Three levels produce five draws and return glow and diffraction nodes. Evaluate diffraction at reduced resolution. For contact bands supply positive linear view depth via `depthAt(uv)`, the full viewport size node and a projected radius scale. The two channels measure local and broad occlusion. No module-owned render loop or history is required.
