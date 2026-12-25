@@ -90,9 +90,17 @@ export function contactBands(N, { depthAt, size, radius = 1 }) {
 // Perspective reprojection. Pack linear eye distance in a floating-point
 // history alpha lane. Reject disoccluded surfaces before colour clipping,
 // including old samples that happen to have the same luminance as the snow.
-export function depthHistory(N, { current, previous, expectedDepth, depth, minColor, maxColor, weight }) {
+export function depthHistory(N, { current, previous, expectedDepth, depth, minColor, maxColor, weight, filter, reactive }) {
   const error = previous.a.sub(expectedDepth).abs().div(expectedDepth.max(1));
   const sameSurface = error.smoothstep(.008, .055).oneMinus();
+  if (filter) {
+    // Preserve the linear depth magnitude. Its sign suppresses a second
+    // trail on the first clear frame after an emitter or disocclusion.
+    const trust = weight.mul(sameSurface).mul(reactive.oneMinus())
+      .mul(previous.a.greaterThan(0).select(1, 0));
+    const rgb = filter(previous.rgb, trust.clamp(0, .9));
+    return N.vec4(rgb, depth.clamp(0, 65504).mul(reactive.greaterThan(.08).select(-1, 1)));
+  }
   const change = N.luminance(current.sub(previous.rgb).abs());
   const stable = change.smoothstep(.08, .42).mul(.84).oneMinus();
   const bounded = previous.rgb.clamp(minColor, maxColor);

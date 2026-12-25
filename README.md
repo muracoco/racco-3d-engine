@@ -680,6 +680,14 @@ With RGBA scratch levels, set `localLight: true` to return a spatial light guide
 
 For perspective cameras, `depthHistory(N, {current, previous, expectedDepth, depth, minColor, maxColor, weight})` returns RGBA for a floating-point history pair. Provide current RGB, reprojected prior RGBA, previous and current positive eye-space distances (in the same units), RGB neighbourhood bounds and a history weight. Set the weight to zero on cuts, resets and invalid reprojections. Alpha stores distance, so keep coverage separately.
 
+### Optional WebGPU history and contact lighting
+
+Load these subpaths with `runtime.enable` in the scope owning the renderer. Both return TSL graphs, borrow all textures and add no render loop. The caller owns and disposes materials, history targets and scratch buffers.
+
+- `webgpu/temporal` exports `hdrHistory(N, options)`. Supply the linear HDR texture node `source`, current sample UV `coord` including jitter correction, full pixel `size`, reconstructed `current` RGB, reprojected `previous` RGBA, axial `expectedDepth` and `depth`, and normalized nodes for `weight`, `speed` and `reactive`. Set weight to zero on invalid reprojection. Advance history and transforms together after a successful frame. Alpha magnitude is depth in metres. Negative values reject reactive history. Set `exposureRatio` only for pre-exposed inputs. The default compressed YCoCg filter uses nine neighbours. Choose `five` for a cross or `catmull` for cubic current reconstruction at graph creation.
+- `webgpu/occlusion` exports `receiverField(N,{history,size,focal,valid,mode,contact})` for a half-size linear RGBA target. Pass the previous history texture node, full pixel dimensions, positive perspective projection scales and a validity node. Choose `bands`, `gtao` or `material` (no indirect estimate). Pass `sample => sunContact(N,sample,light)` for optional rays using the unit direction toward the key in the history camera's view space.
+- Read it with `receiveField(N,{map,previousClip,normal,view})` using the borrowed texture, previous clip position, unit view-space normal and direction to the camera. Red is indirect loss. Green is lost key visibility. Combine each with the corresponding existing visibility using minimum transmittance. For short analytic casters use `segmentContact(N,point,light,a,b,radius)` with TSL nodes in a common metric frame. Keep emissive, local lights and transparent signals independent. Finish all receivers before reusing this target.
+
 ### Linear light and atmosphere (experimental WebGPU subpaths)
 
 Keep the application renderer, its runtime and the course resource scope. None of these features creates a clock, reads GPU results or owns the caller's lights, materials, camera or targets.
