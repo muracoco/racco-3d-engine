@@ -297,6 +297,7 @@ function createJets(scene, clock) {
   const base = new PlaneGeometry(1, 1, 16, 2);
   const geometry = new InstancedBufferGeometry().copy(base);
   base.dispose();
+  geometry.instanceCount = 0;
   const names = ["jetOrigin", "jetVelocity", "jetCurl", "jetTint"];
   const buffers = names.map((name) => {
     const a = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(DynamicDrawUsage);
@@ -438,9 +439,14 @@ export function createWaterFlight(group, capacity, clock, quality = "ultra") {
   const axis = new Vector3(),
     side = new Vector3(),
     point = new Vector3();
+  // A host may submit an empty batch before the first shot. Allocate only
+  // the requested variant, without advancing the clock or emitting spray.
+  function prepare(kind) {
+    if (!batches.has(kind)) batches.set(kind, batch(group, capacity, kind, clock, false, quality));
+  }
   function add(p, record, r, time, travel, reduced) {
     const kind = p.element;
-    if (!batches.has(kind)) batches.set(kind, batch(group, capacity, kind, clock, false, quality));
+    prepare(kind);
     const { geometry, streams, spray } = batches.get(kind);
     const centre = p.position;
     axis.copy(p.velocity).normalize();
@@ -498,6 +504,7 @@ export function createWaterFlight(group, capacity, clock, quality = "ultra") {
   }
   return {
     clock,
+    prepare,
     add,
     begin(time, reduced, dt) {
       if (!reduced && dt != null) clock.value += dt;

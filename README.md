@@ -566,8 +566,12 @@ reducedMotion), add(packet, history, radius, elapsedSeconds, travel, reducedMoti
 per visible shot, then flush() once. Keep one history object with a numeric seed
 per flight. Packets use position and velocity Vector3s, plus the fields of the
 chosen preset. The fluid batch borrows your clock uniform. Advance it yourself
-or supply dtSeconds as the third begin argument. See examples/fx-combat.js for
-live studies using the high-level interface.
+or supply dtSeconds as the third begin argument. Optionally call
+`water.prepare("bubble")`, `water.prepare("tide")` or `water.prepare("sea")`
+before an existing warm-up frame. This creates the requested empty batch
+once, without emitting a shot, changing the clock or rendering a frame.
+Other batches remain lazy. See examples/fx-combat.js for live studies using
+the high-level interface.
 
 
 ### Public modules

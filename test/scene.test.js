@@ -1,11 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DataTexture, Group, RenderTarget } from "three";
+import { DataTexture, Group, RenderTarget, Vector3 } from "three";
 import { NodeMaterial, QuadMesh } from "three/webgpu";
+import { uniform } from "three/tsl";
+import { createWaterFlight } from "racco-3d-engine/fx/fluid";
 import { createAssetCache } from "racco-3d-engine/assets";
 import { createChunkWorker } from "racco-3d-engine/worker";
 import { createChunkStream, createRangeStream, createFrameQueue } from "racco-3d-engine/chunks";
 import { compileTargets, prepareVariants, submitProbe } from "racco-3d-engine/precompile";
+
+test("a prepared water flight owns only its requested empty batch and reuses it for live shots", () => {
+  const root = new Group(), clock = uniform(2);
+  const water = createWaterFlight(root, 4, clock);
+  water.prepare("bubble");
+  const prepared = root.children.slice();
+  assert.equal(prepared.filter(mesh => mesh.name.startsWith("water-flight-")).length, 1);
+  assert.ok(prepared.every(mesh => mesh.geometry.instanceCount === 0));
+  assert.equal(clock.value, 2);
+  water.reset();
+  water.begin(0, false);
+  const shot = { element: "bubble", position: new Vector3(), velocity: new Vector3(0, 0, -3) };
+  water.add(shot, { seed: 1 }, .2, 0, 1, false);
+  water.prepare("bubble");
+  water.flush();
+  assert.deepEqual(root.children, prepared);
+  assert.equal(root.getObjectByName("water-flight-bubble").geometry.instanceCount, 6);
+  water.dispose();
+  assert.equal(root.children.length, 0);
+});
 
 test("cold screen compilation keeps the real quad shader bound until cancellation drains", async () => {
   const barrier = Promise.withResolvers(), controller = new AbortController();
