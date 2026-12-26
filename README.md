@@ -333,6 +333,9 @@ stream.update([{ id: "ridge", priority: 1, deadline: performance.now() + 500 }],
 Call `update(requests, retainIds)` as priorities change. Retention never starts
 a new request. The stream owns the result of `load(id, signal)`, optional
 `decode(raw, id, signal)` and synchronous `mount(content, id)` publication.
+For mixed queues, pass `needsDecode(id)` to publish raw transfers directly
+when it returns false. These jobs still share download slots, cancellation and
+pause handling but do not wait for a decoder. The default decodes every job.
 Provide `dispose()` on owned results to detach objects and release leases.
 Direct cache and worker leases with only `release()` are also supported.
 During `pause()`, in-flight results wait for `resume()` before publication.

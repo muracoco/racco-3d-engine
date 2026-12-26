@@ -52,6 +52,23 @@ test("a late chunk cannot replace its successor after returning to the same cell
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test("raw transfers share download slots but never wait for the active decoder", async () => {
+  const blocked = Promise.withResolvers(), mounted = [];
+  const stream = createRangeStream({
+    downloads: 1, decodes: 1, load: id => id,
+    needsDecode: id => id !== "bytes",
+    decode: async id => { await blocked.promise; return id.toUpperCase(); },
+    mount: value => mounted.push(value)
+  });
+  stream.update([{ id: "mesh" }, { id: "bytes" }]);
+  await settle();
+  assert.deepEqual(mounted, ["bytes"]);
+  blocked.resolve();
+  await settle();
+  assert.deepEqual(mounted, ["bytes", "MESH"]);
+  stream.dispose();
+});
+
 test("named ranges reprioritize under independent load and decode limits, and discard obsolete generations", async () => {
   const loads = [], decodes = [], mounted = [], freed = [], late = [];
   let time = 0;

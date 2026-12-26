@@ -110,7 +110,7 @@ function checkLate(jobs, now, onLate) {
 
 // Coordinates and hysteresis are supplied by the caller. Each request object
 // is its own generation token, including re-entry of the same logical id.
-export function createRangeStream({ load, decode, mount, downloads = 3, decodes = 1,
+export function createRangeStream({ load, decode, needsDecode, mount, downloads = 3, decodes = 1,
   now = () => performance.now(), lead = 100, onLate, onError = console.warn }) {
   if (![downloads, decodes].every(n => Number.isSafeInteger(n) && n > 0))
     throw RangeError("Invalid stream concurrency");
@@ -151,7 +151,7 @@ export function createRangeStream({ load, decode, mount, downloads = 3, decodes 
       if (jobs.get(id) !== job) return;
       job.content = result;
       result = undefined;
-      if (!unpack && decode) job.phase = "decode";
+      if (!unpack && decode && (!needsDecode || needsDecode(id))) job.phase = "decode";
       else if (paused) job.phase = "publish";
       else publish(job);
     } catch (error) {
