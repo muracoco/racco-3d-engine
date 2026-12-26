@@ -1,5 +1,15 @@
 import { createResourceScope } from '../resources.js';
 
+// A ray writes the integral and optionally a second incident volume.
+// This is a capability check only, allocation can still fail under pressure.
+export function supportsLocalAir(renderer, { width=96, height=54, depth=24, history=true }={}) {
+  const limits=renderer?.backend?.device?.limits;
+  return Boolean(limits && typeof renderer.compute==='function' &&
+    typeof renderer.initTexture==='function' &&
+    limits.maxTextureDimension3D>=Math.max(width,height,depth) &&
+    limits.maxStorageTexturesPerShaderStage>=(history?2:1));
+}
+
 // One front-to-back work item per ray. The first interval starts at the
 // eye. Logarithmic sample locations are the far ends of the intervals.
 // Local extinction is achromatic. Store *only* its additional optical
@@ -48,7 +58,10 @@ export function createLocalAir(T,N,air,{
         const cell=sample(p,ray,len);
         const density=cell.density.max(0).toVar();
         const visibility=cell.sun.clamp().toVar();
-        const incoming=air.irradiance.mul(visibility).toVar();
+        // A coloured incident path (light passing through water or glass)
+        // affects both the host medium and the suspended material.
+        const transmission=cell.sunRGB?cell.sunRGB.clamp().mul(visibility).toVar():visibility;
+        const incoming=air.irradiance.mul(transmission).toVar();
         const at=N.ivec3(xy,i);
         if(history){
           // Only the unphased solar incident field has a history. Local
@@ -77,7 +90,7 @@ export function createLocalAir(T,N,air,{
         // integration. Visibility attenuates only directional irradiance.
         const hiColumn=columnAt(ray,hi).toVar(), dc=hiColumn.sub(column).max(0).toVar();
         const local=density.mul(len).toVar(), depthRGB=extinction.mul(dc).add(local);
-        const clearFlux=ambient.mul(cell.openness.clamp()).add(solar.mul(visibility));
+        const clearFlux=ambient.mul(cell.openness.clamp()).add(solar.mul(transmission));
         const extra=cell.ambient.add(incoming.mul(angular)).mul(cell.albedo.clamp()).mul(local);
         const energy=clearFlux.mul(scatter).mul(dc).add(extra);
         const Tseg=depthRGB.negate().exp().toVar();
@@ -112,8 +125,16 @@ export function createLocalAir(T,N,air,{
     const end=sky?sky.select(vec3(1),Tb):Tb;
     return {S:local.rgb.add(Ta.sub(end).mul(source).mul(trans)),T:end.mul(trans)};
   }
+  // Native WebGPU depth in [0,1], top-left-origin UV; the matrices are
+  // exactly those used by begin(), including sub-pixel projection jitter.
+  function fromDepth(depth,uv,maxDistance=null) {
+    const point=inverse.mul(vec4(uv.mul(vec2(2,-2)).add(vec2(-1,1)),depth,1));
+    let delta=rotation.mul(vec4(point.xyz.div(point.w.max(1e-7)),0)).xyz;
+    if(maxDistance!==null)delta=delta.mul(float(maxDistance).div(delta.length().max(1e-5)).clamp());
+    return transport(delta,uv);
+  }
   return {
-    integral,incident,transport,
+    integral,incident,transport,fromDepth,
     size:[width,height,depth],bytes:width*height*depth*8*(1+incident.length),
     // Test the actual allocations while still under the load cover. Pop
     // both scopes synchronously, before yielding to any other device user.

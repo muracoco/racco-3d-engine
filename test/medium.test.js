@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as T from "three/webgpu";
+import * as N from "three/tsl";
+import { createHomogeneousMedium } from "racco-3d-engine/webgpu/atmosphere";
+import { createLocalAir, supportsLocalAir } from "racco-3d-engine/webgpu/local-air";
+
+test("a spectral medium prepares both incident histories and a matching WebGPU depth resolve", async () => {
+  const medium = createHomogeneousMedium(N, {
+    eye: N.uniform(new T.Vector3()), irradiance: N.vec3(1), ambient: N.vec3(.1),
+    extinction: N.vec3(.04,.02,.01), scatter: N.vec3(.005),
+    phase: ray => ray.y.mul(.2).add(.3)
+  });
+  const grid = createLocalAir(T, N, medium, {
+    width: 16, height: 8, depth: 12,
+    sample: p => ({
+      density: p.y.abs().mul(.001), sun: N.float(1), sunRGB: N.vec3(.5,.6,.8),
+      openness: N.float(.9), albedo: N.vec3(1), ambient: N.vec3(.1)
+    })
+  });
+  // Generate WGSL with the pinned Three builder without a GPU or a canvas.
+  const compiler = new T.WebGPURenderer({ canvas: { width: 1, height: 1, style: {} } });
+  compiler.hasFeature = () => false;
+  const allocations = [], dispatched = [], scopes = [];
+  const renderer = {
+    backend: { device: {
+      limits: { maxTextureDimension3D: 256, maxStorageTexturesPerShaderStage: 2 },
+      pushErrorScope: name => scopes.push(name), popErrorScope: () => { scopes.pop(); return null; }
+    } },
+    initTexture: t => allocations.push(t),
+    compute: kernel => dispatched.push(kernel)
+  };
+  assert.ok(supportsLocalAir(renderer, { width: 16, height: 8, depth: 12 }));
+  assert.equal(supportsLocalAir(renderer, { depth: 512 }), false);
+  assert.equal(supportsLocalAir(null), false);
+  assert.ok(await grid.allocate(renderer));
+  assert.equal(scopes.length, 0);
+  assert.deepEqual(allocations, [grid.integral, ...grid.incident]);
+  grid.warm(renderer);
+  assert.equal(dispatched.length, 2);
+  const { S, T: transmission } = grid.fromDepth(N.float(.5), N.vec2(.5), 40);
+  const analytic = medium.airAt(N.vec3(0,0,-10));
+  const target = new T.StorageTexture(1,1);
+  const resolve = N.Fn(() => {
+    N.textureStore(target, N.ivec2(0), N.vec4(S.add(transmission.mul(analytic.S)),1));
+  })().compute(1);
+  for (const kernel of [...dispatched, resolve]) {
+    const builder = new T.WGSLNodeBuilder(null, compiler);
+    builder.compute = kernel;
+    builder.build();
+    assert.match(builder.computeShader, /textureStore/);
+    assert.match(builder.computeShader, /textureSampleLevel/);
+  }
+  const camera = new T.PerspectiveCamera();
+  for (let frame = 0; frame < 2; frame++) {
+    grid.begin(camera, camera.projectionMatrix, true, new T.Vector3());
+    grid.draw(renderer);
+    assert.equal(dispatched[frame + 2], dispatched[frame]);
+    grid.commit(camera, camera.projectionMatrix, camera.position, true);
+  }
+  grid.reset();
+  let released = 0;
+  for (const texture of allocations) texture.addEventListener("dispose", () => released++);
+  grid.dispose();
+  assert.equal(released, 3);
+  target.dispose();
+});

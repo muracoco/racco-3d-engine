@@ -841,3 +841,21 @@ Import these subpaths inside the existing runtime's `enable` factory. Pass the r
 - `webgpu/local-air` exports `createLocalAir(T,N,atmosphere,{sample,phase,history})`. Use the result of `createAtmosphere`. Return TSL nodes for `density` (local extinction per metre), `sun` (visibility), `openness`, `ambient` (including local lights) and `albedo` from `sample(absolutePoint,ray,intervalLength)`. Pass an angular phase function of the ray. The default grid has 96 × 54 rays and 24 log-spaced ends from 0.5 to 260 m. It uses one RGBA16F integral and, unless history is disabled, two phase-free incident fields. Check the device limits, then await `allocate(renderer)`. On false, dispose and use an analytic path. Call `warm(renderer)` with all inputs ready. Each frame call `begin(camera,projection,continuous,windDisplacement)` before `draw(renderer)`, after updating the light and shadow inputs. `transport(eyeRelativePoint,uv,optionalSkyMask)` returns the entire path for `applyAir`, including just the clear-air interval beyond the grid. With a sky mask the caller supplies the clear sky radiance. Call `commit(camera,projection,absoluteEye,save)` only on success. Use `reset()` on cuts and `dispose()` on teardown. Textures passed by the application remain borrowed.
 - `webgpu/temporal` also exports `cloudHistory(T,N,[current,previous])` for two borrowed, matching two-attachment MRTs. Call `warm(draw)` under cover, `begin(eye,windDisplacement,sun,intensity,continuous)` before each frame, draw to `target`, then `commit(camera,projection,eye,sun,intensity,save)` or `reset()`. `resolve(rgba,ray,distance,limit,uv)` expects premultiplied radiance with transmission in A. Store distance, transmission and opaque range in RGB of attachment 1. Supply absolute eyes, displacements in metres and an unjittered projection for the previous frame.
 - `webgpu/exposure` exports `createExposure(T,N,source,options)`. Borrow a reduced HDR texture carrying pre-FX `L/(1+L)` in A. `hdrPyramid` can carry this channel from `guideSource` with `localLight` enabled and use `exposure` for lens thresholds. Keep temporal depth separate. Read the returned TSL `gain` for the entire frame, then call `collect(renderer)` and `adapt(renderer,seconds)` in sequence. The 64-bin trimmed log mean and gain occupy 260 bytes of storage buffer payload. Warm both calls with zero seconds. Skip both for a locked frame and `dispose()` on teardown.
+
+### Static TSL program libraries
+
+For authored effects shared with an existing GLSL path, call `emitProgramLibrary(entries)` from
+`racco-3d-engine/webgpu/bake` **at development time**. Pass the complete set of
+trusted local `{source, defines}` pairs. Write the returned ES module to the consumer
+and import its `programs` export with `createProgramLibrary(THREE, TSL, programs, onMissing)`
+from `/webgpu/programs`. This is a drop-in graph factory for the material and fullscreen
+adapters. No parser, shader source evaluation or dynamic code generation is required in
+the player. The supported subset is the same as the optional source reader. Rebuild after
+any source or macro change. A missing program reports its key and fails explicitly.
+Native NodeMaterial and Compute nodes do not need this compatibility step.
+
+For homogeneous media `createHomogeneousMedium` in `/webgpu/atmosphere` supplies the
+optical inputs for `createLocalAir` in `/webgpu/local-air`. Coefficients use inverse
+world units. Check `supportsLocalAir`, allocate and warm both incident histories before
+presentation, then call begin, draw and commit for each camera. Use fromDepth with
+native WebGPU depth and top-left UVs. Reset on cuts and release the grid with the device.

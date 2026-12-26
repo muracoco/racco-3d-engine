@@ -139,6 +139,23 @@ export function segment(N, extinction, scattering, radiance, metres) {
   return { S: radiance.mul(scattering.max(0).min(sigma)).mul(weight), T };
 }
 
+// A uniform host medium, e.g. water in a flooded space. Coefficients
+// are spectral, in inverse metres. Leave the phase and the light palette
+// to the caller. Both the analytic path and local grid use the same law.
+export function createHomogeneousMedium(N, {
+  eye, irradiance, ambient, extinction, scatter, phase = () => N.float(1)
+}) {
+  const sigma = extinction.max(0), scattering = scatter.max(0).min(sigma);
+  const illumination = ray => ({ ambient, direct: irradiance.mul(phase(ray)) });
+  const clear = { extinction:sigma, scatter:scattering, columnAt:(_,d) => d, illumination };
+  function airAt(delta) {
+    const length = delta.length();
+    const light = illumination(delta.div(length.max(.00001)));
+    return segment(N, sigma, scattering, light.ambient.add(light.direct), length);
+  }
+  return { eye, irradiance, clear, airAt };
+}
+
 export function composeAir(front, back) {
   return { S: front.S.add(front.T.mul(back.S)), T: front.T.mul(back.T) };
 }
