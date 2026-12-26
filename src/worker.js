@@ -213,7 +213,9 @@ export function createChunkWorker({ create, bytes, fallback }) {
     pause();
     worker?.terminate();
     worker = null;
-    running.clear();
+    // terminate() ends remote jobs. Local fallback promises still own their
+    // inputs and scratch views until they acknowledge cancellation.
+    for (const [token, job] of running) if (job.remote) running.delete(token);
     free.length = 0;
     notify();
   }

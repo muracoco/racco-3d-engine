@@ -49,7 +49,11 @@ export function createAssetCache({ budget, onPressure = console.warn }) {
     bytes -= entry.size;
     entry.asset.dispose?.();
   }
-  function acquire(key, create, estimate = estimateAssetBytes) {
+  function balance() {
+    while (bytes + reserved > budget && idle.size) evict(idle.values().next().value);
+    if (bytes + reserved > budget) onPressure({ bytes: bytes + reserved, budget, pendingBytes: reserved });
+  }
+  function entryFor(key, create, estimate) {
     if (closed) throw new Error("Cache closed");
     if (pending.has(key)) throw new Error("Use acquireAsync for a pending asset");
     let entry = entries.get(key);
@@ -63,10 +67,11 @@ export function createAssetCache({ budget, onPressure = console.warn }) {
       entries.set(key, entry);
       bytes += size;
     }
+    return entry;
+  }
+  function borrow(entry) {
     idle.delete(entry);
     entry.refs++;
-    while (bytes > budget && idle.size) evict(idle.values().next().value);
-    if (bytes > budget) onPressure({ bytes, budget });
     let released = false;
     return {
       asset: entry.asset,
@@ -74,10 +79,20 @@ export function createAssetCache({ budget, onPressure = console.warn }) {
         if (released) return;
         released = true;
         if (--entry.refs) return;
-        if (closed || bytes > budget) evict(entry);
+        if (closed || bytes + reserved > budget) evict(entry);
         else idle.add(entry);
       }
     };
+  }
+  function acquire(key, create, estimate = estimateAssetBytes) {
+    const lease = borrow(entryFor(key, create, estimate));
+    try {
+      balance();
+      return lease;
+    } catch (error) {
+      lease.release();
+      throw error;
+    }
   }
   function usage() {
     let idleBytes = 0;
@@ -89,53 +104,81 @@ export function createAssetCache({ budget, onPressure = console.warn }) {
     pending.delete(task.key);
     reserved -= task.reserve;
   }
+  function checkBudget(priority, increase) {
+    if (priority > 1 && usage().activeBytes + reserved + increase > budget)
+      throw new DOMException("Asset budget exhausted", "QuotaExceededError");
+  }
   async function fetchAsset(task, create, estimate) {
     const { key, controller: { signal }, clients } = task;
-    let asset;
+    let asset, pin;
     try {
       asset = await create(signal);
       signal.throwIfAborted();
+      const size = estimate(asset);
+      signal.throwIfAborted();
       forget(task);
+      // The reservation is an estimate. Recheck the actual charge, including
+      // other in-flight requests, before admitting a background-only asset.
+      if (![...clients].some(client => client.priority <= 1)) checkBudget(2, size);
+      const entry = entryFor(key, () => asset, () => size);
+      // Pressure/eviction callbacks can synchronously cancel any subscriber.
+      // Pin once across callbacks, then issue leases to live subscribers only.
+      pin = borrow(entry);
+      balance();
       for (const client of clients) {
-        const lease = acquire(key, () => asset, estimate);
-        client.resolve(lease);
+        if (closed) client.cancel();
+        else client.resolve(borrow(entry));
       }
     } catch (error) {
       forget(task);
       for (const client of clients) client.reject(error);
-      if (asset && !owners.has(asset)) asset.dispose?.();
+      if (!pin && asset && !owners.has(asset)) asset.dispose?.();
     } finally {
       for (const client of clients) client.signal?.removeEventListener("abort", client.cancel);
       clients.clear();
+      pin?.release();
     }
   }
   async function acquireAsync(key, create, { signal, estimate = estimateAssetBytes, reserve = 0, priority = 1 } = {}) {
     signal?.throwIfAborted();
     if (closed) throw new Error("Cache closed");
-    if (entries.has(key)) return acquire(key, create, estimate);
     if (!Number.isFinite(reserve) || reserve < 0) throw RangeError("Invalid asset reservation");
+    const entry = entries.get(key);
+    if (entry) {
+      if (!entry.refs) checkBudget(priority, entry.size);
+      return borrow(entry);
+    }
     let task = pending.get(key);
     const first = !task;
     if (first) {
-      if (priority > 1 && usage().activeBytes + reserved + reserve > budget)
-        throw new DOMException("Asset budget exhausted", "QuotaExceededError");
-      task = { key, controller: new AbortController(), clients: new Set(), reserve };
+      checkBudget(priority, reserve);
+      task = { key, controller: new AbortController(), clients: new Set(), reserve: 0 };
       pending.set(key, task);
-      reserved += reserve;
-    }
+    } else if (reserve > task.reserve) checkBudget(priority, reserve - task.reserve);
     return new Promise((resolve, reject) => {
-      const client = { resolve, reject, signal, cancel() {
+      const client = { resolve, reject, signal, priority, reserve, cancel() {
         signal?.removeEventListener("abort", client.cancel);
         task.clients.delete(client);
         reject(signal?.reason ?? new DOMException("Cache closed", "AbortError"));
         if (!task.clients.size) {
           forget(task);
           task.controller.abort();
+        } else if (pending.get(key) === task && reserve === task.reserve) {
+          const next = Math.max(...Array.from(task.clients, c => c.reserve));
+          reserved -= task.reserve - next;
+          task.reserve = next;
         }
       } };
       task.clients.add(client);
       signal?.addEventListener("abort", client.cancel, { once: true });
-      if (first) void fetchAsset(task, create, estimate);
+      // A shared key consumes its largest live estimate, never their sum.
+      if (reserve > task.reserve) {
+        reserved += reserve - task.reserve;
+        task.reserve = reserve;
+        try { balance(); }
+        catch (error) { reject(error); client.cancel(); }
+      }
+      if (first && task.clients.size) void fetchAsset(task, create, estimate);
     });
   }
   function dispose() {

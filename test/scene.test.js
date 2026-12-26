@@ -88,10 +88,46 @@ test("named ranges reprioritize under independent load and decode limits, and di
   assert.deepEqual(freed, ["old", "b", "new"]);
 });
 
+test("load and decode observe changed priorities and paused ranges keep their leases until release", async () => {
+  const cache = createAssetCache({ budget: 8 }), gate = Promise.withResolvers();
+  const loads = [], decodes = [], mounted = [];
+  const stream = createRangeStream({
+    downloads: 1, decodes: 1,
+    load(id, signal) {
+      loads.push(id);
+      return cache.acquireAsync(id, () => new Uint8Array(1), { signal });
+    },
+    async decode(lease, id) {
+      decodes.push(id);
+      if (id === "a") await gate.promise;
+      return lease;
+    },
+    mount: (_, id) => mounted.push(id)
+  });
+  const a = { id: "a", priority: 0 }, b = { id: "b", priority: 3 }, c = { id: "c", priority: 4 };
+  stream.update([a, b, c]);
+  stream.update([a, b, { ...c, priority: 1 }]);
+  await settle();
+  assert.deepEqual(loads, ["a", "c", "b"]);
+  assert.deepEqual(decodes, ["a"]);
+  stream.pause();
+  gate.resolve();
+  await settle();
+  assert.deepEqual(mounted, []);
+  stream.update([a, { ...b, priority: 0 }, c]);
+  stream.resume();
+  await settle();
+  assert.deepEqual(decodes, ["a", "b", "c"]);
+  assert.deepEqual(mounted, decodes);
+  cache.dispose();
+  stream.dispose();
+  assert.equal(cache.bytes, 0);
+});
+
 test("frame queue enforces byte and clock limits across pause and slow presentations", () => {
   let time = 0;
   const order = [], samples = [];
-  const queue = createFrameQueue({ now: () => time, gpuBytes: 4, onSample: s => samples.push(s) });
+  const queue = createFrameQueue({ now: () => (time += .01), gpuBytes: 4, onSample: s => samples.push(s) });
   for (const [id, priority, deadline] of [["far", 4], ["near", 1, 140], ["next", 1, 120]])
     queue.enqueue({ id, priority, deadline, bytes: 4, run() { order.push(id); } });
   queue.pause();
@@ -102,20 +138,32 @@ test("frame queue enforces byte and clock limits across pause and slow presentat
   queue.tick({ slow: true });
   queue.tick({ slow: true });
   assert.deepEqual(order, ["next", "near"]);
-  queue.enqueue({ id: "now", priority: 0, run() { time += 1.2; } });
+  queue.enqueue({ id: "now", priority: 0, costMs: 1, run() { time += 1.2; } });
   queue.tick();
   assert.ok(samples.at(-1).overrun);
   assert.equal(queue.pending, 1);
   queue.tick();
   assert.deepEqual(order, ["next", "near", "far"]);
   assert.ok(samples.every(s => s.bytes <= 4));
+  queue.enqueue({ id: "slice", run() { queue.cancel("slice"); return false; } });
+  queue.tick();
+  assert.equal(queue.pending, 0);
+  const abort = new AbortController();
+  queue.enqueue({ id: "queued", signal: abort.signal, run: assert.fail });
+  queue.pause();
+  abort.abort();
+  assert.equal(queue.pending, 0);
   queue.dispose();
 });
 
 test("chunk worker fallback never reuses a borrowed view and drains after cancellation", async () => {
   let starts = 0;
+  const pending = Promise.withResolvers();
   const owner = createChunkWorker({ bytes: 8, create() { starts++; throw Error("unsupported"); },
-    fallback(input, buffer) { new Int32Array(buffer)[0] = input; } });
+    fallback(input, buffer) {
+      if (!input) return pending.promise;
+      new Int32Array(buffer)[0] = input;
+    } });
   assert.equal(starts, 0);
   const [a, b] = await Promise.all([owner.run("a", 21), owner.run("b", 42)]);
   const later = owner.run("c", 84);
@@ -128,7 +176,15 @@ test("chunk worker fallback never reuses a borrowed view and drains after cancel
   a.release();
   b.release();
   await owner.drain();
+  owner.resume();
+  const last = owner.run("d", 0);
   owner.dispose();
+  let drained = false;
+  const idle = owner.drain().then(() => { drained = true; });
+  await assert.rejects(last, { name: "AbortError" });
+  assert.equal(drained, false);
+  pending.resolve();
+  await idle;
 });
 
 test("asset reservations share one request and discard a late result after final cancellation", async () => {
@@ -136,11 +192,13 @@ test("asset reservations share one request and discard a late result after final
   const pending = [], released = [];
   const create = signal => new Promise(resolve => pending.push({ signal, resolve }));
   const first = new AbortController();
+  const b = cache.acquireAsync("a", create, { reserve: 1 });
   const a = cache.acquireAsync("a", create, { signal: first.signal, reserve: 8 });
-  const b = cache.acquireAsync("a", create);
   assert.equal(cache.usage().pendingBytes, 8);
+  await assert.rejects(cache.acquireAsync("b", create, { priority: 4, reserve: 7 }), { name: "QuotaExceededError" });
   first.abort();
   await assert.rejects(a, { name: "AbortError" });
+  assert.equal(cache.usage().pendingBytes, 1);
   assert.equal(pending.length, 1);
   assert.equal(pending[0].signal.aborted, false);
   pending[0].resolve(new Uint8Array(8));
@@ -157,4 +215,17 @@ test("asset reservations share one request and discard a late result after final
   await settle();
   assert.deepEqual(released, ["c"]);
   assert.deepEqual(cache.usage(), { activeBytes: 0, idleBytes: 0, pendingBytes: 0, pending: 0 });
+});
+
+test("underestimated optional assets and cancellations inside a pressure callback leave no pinned lease", async () => {
+  const controller = new AbortController();
+  const cache = createAssetCache({ budget: 4, onPressure: () => controller.abort() });
+  let disposed = 0;
+  const create = () => ({ dispose() { disposed++; } });
+  const opts = { estimate: () => 8, reserve: 2 };
+  await assert.rejects(cache.acquireAsync("a", create, { ...opts, priority: 4 }), { name: "QuotaExceededError" });
+  await assert.rejects(cache.acquireAsync("a", create, { ...opts, signal: controller.signal }), { name: "AbortError" });
+  assert.equal(disposed, 2);
+  assert.equal(cache.bytes, 0);
+  cache.dispose();
 });

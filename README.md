@@ -334,6 +334,8 @@ Call `update(requests, retainIds)` as priorities change. Retention never starts
 a new request. The stream owns the result of `load(id, signal)`, optional
 `decode(raw, id, signal)` and synchronous `mount(content, id)` publication.
 Provide `dispose()` on owned results to detach objects and release leases.
+Direct cache and worker leases with only `release()` are also supported.
+During `pause()`, in-flight results wait for `resume()` before publication.
 Raw inputs are disposed after decode unless the decoder returns the same object.
 P0 precedes P1–P4, then earlier absolute deadlines (performance clock in ms)
 and insertion order. Within `lead` ms (default 100), promote background jobs
@@ -361,9 +363,11 @@ Promote around bends and for shadow casters in the application.
 - From `/assets`, await `cache.acquireAsync(key, signal => fetchAsset(signal),
   { signal, priority, reserve, estimate })`. Include version, LOD, quality
   and device generation in compatible CPU/GPU keys. Concurrent callers share
-  one fetch, with one release per lease. `reserve` estimates pending bytes.
-  If active plus reserved bytes would exceed budget, P2–P4 requests reject
-  with QuotaExceededError. Retry after pressure falls. `usage()` reports
+  one fetch, with one release per lease. Each pending key counts its largest
+  live `reserve` estimate. P2–P4 requests reject with QuotaExceededError if
+  the reservation or actual size would exceed budget. Retry after pressure
+  falls. P0–P1 can exceed budget. Pressure includes pending reservations
+  in `bytes` and reports that portion separately as `pendingBytes`. `usage()` reports
   activeBytes, idleBytes, pendingBytes and pending count.
 
 ## Quality and precompilation

@@ -230,7 +230,7 @@ export async function mapInSlices(items, build, {
 // including cancellation while rAF is suspended. Each compile step is
 // synchronous: restore any temporary target, layers or camera before return.
 export async function prepareResources(renderer, {
-  compile = [], textures = [], signal, timeout = 20000
+  compile = [], textures = [], signal, timeout = 20000, onProgramsReady
 } = {}) {
   const work = new AbortController();
   const cancel = () => work.abort(signal.reason);
@@ -257,6 +257,10 @@ export async function prepareResources(renderer, {
           }
         }
       }
+      // Distinguish the driver wait from potentially expensive CPU-side
+      // reflection, without wrapping or editing Three's program instances.
+      work.signal.throwIfAborted();
+      onProgramsReady?.({ count: programs.length, parallel: !!parallel });
       // Resolve lazy uniform/attribute queries before a busy first draw.
       await mapInSlices(programs, program => {
         program.getUniforms();

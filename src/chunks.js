@@ -116,11 +116,25 @@ export function createRangeStream({ load, decode, mount, downloads = 3, decodes 
     throw RangeError("Invalid stream concurrency");
   const jobs = new Map();
   let fetching = 0, decoding = 0, closed = false, paused = false;
+  function release(content, id) {
+    try {
+      if (content?.dispose) content.dispose();
+      else content?.release?.();
+    } catch (error) { onError(error, id); }
+  }
   function drop(job) {
     jobs.delete(job.id);
     job.controller.abort();
-    job.content?.dispose?.();
+    release(job.content, job.id);
     job.content = undefined;
+  }
+  function publish(job) {
+    job.phase = "ready";
+    try { mount?.(job.content, job.id, job.controller.signal); }
+    catch (error) {
+      if (jobs.get(job.id) === job) drop(job);
+      onError(error, job.id);
+    }
   }
   async function start(job, unpack) {
     const { id, controller: { signal }, content: raw } = job;
@@ -138,18 +152,16 @@ export function createRangeStream({ load, decode, mount, downloads = 3, decodes 
       job.content = result;
       result = undefined;
       if (!unpack && decode) job.phase = "decode";
-      else {
-        job.phase = "ready";
-        mount?.(job.content, id, signal);
-      }
+      else if (paused) job.phase = "publish";
+      else publish(job);
     } catch (error) {
       if (jobs.get(id) === job) {
         drop(job);
         onError(error, id);
       }
     } finally {
-      if (unpack && !reused) raw?.dispose?.();
-      result?.dispose?.();
+      if (unpack && !reused) release(raw, id);
+      release(result, id);
       if (unpack) decoding--;
       else fetching--;
       pump();
@@ -159,8 +171,16 @@ export function createRangeStream({ load, decode, mount, downloads = 3, decodes 
     if (closed || paused) return;
     const time = now();
     let next;
-    while (fetching < downloads && (next = pick(jobs, "load", time, lead))) void start(next, false);
-    while (decoding < decodes && (next = pick(jobs, "decode", time, lead))) void start(next, true);
+    while (!paused && fetching < downloads && (next = pick(jobs, "load", time, lead))) void start(next, false);
+    while (!paused && decoding < decodes && (next = pick(jobs, "decode", time, lead))) void start(next, true);
+  }
+  function resume() {
+    if (closed || !paused) return;
+    paused = false;
+    let next;
+    const time = now();
+    while (!paused && (next = pick(jobs, "publish", time, lead))) publish(next);
+    pump();
   }
   function update(requests, retain = []) {
     if (closed) return;
@@ -177,7 +197,7 @@ export function createRangeStream({ load, decode, mount, downloads = 3, decodes 
     checkLate(jobs, now(), onLate);
     pump();
   }
-  return { update, pause() { paused = true; }, resume() { paused = false; pump(); },
+  return { update, pause() { paused = true; }, resume,
     dispose() { closed = true; for (const job of jobs.values()) drop(job); } };
 }
 
@@ -189,35 +209,49 @@ export function createFrameQueue({ cpuMs = 1, gpuBytes = 1048576, lead = 100,
     throw RangeError("Invalid frame budget");
   const jobs = new Map();
   let paused = false, closed = false;
+  function cancel(id) {
+    const job = jobs.get(id);
+    job?.signal?.removeEventListener("abort", job.cancel);
+    jobs.delete(id);
+  }
   function enqueue({ id, priority, deadline, bytes = 0, run, signal, costMs = 0 }) {
     if (closed || signal?.aborted) return;
     if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > gpuBytes ||
         !(costMs >= 0 && costMs <= cpuMs)) throw RangeError("Split oversized frame job");
-    const job = { id, run, bytes, signal, costMs };
+    const prior = jobs.get(id);
+    const job = { id, run, bytes, signal, costMs, deadline: prior?.deadline, late: prior?.late };
     setRank(job, { priority, deadline });
+    prior?.signal?.removeEventListener("abort", prior.cancel);
+    if (signal) {
+      job.cancel = () => cancel(id);
+      signal.addEventListener("abort", job.cancel, { once: true });
+    }
     jobs.set(id, job);
   }
   function tick({ slow = false } = {}) {
     if (closed || paused || !jobs.size) return;
     const start = now();
-    for (const job of jobs.values()) if (job.signal?.aborted) jobs.delete(job.id);
     const late = checkLate(jobs, start, onLate);
-    let bytes = 0, job;
+    let bytes = 0, job, first = true;
     while (!paused && !closed && (job = pick(jobs, undefined, now(), lead, slow, gpuBytes - bytes))) {
       const elapsed = now() - start;
-      if (elapsed >= cpuMs || elapsed + job.costMs > cpuMs) break;
-      jobs.delete(job.id);
+      // The first slice can reserve the entire budget. Charging the clock
+      // reads against its estimate would defer that slice forever.
+      if (elapsed >= cpuMs || (!first && elapsed + job.costMs > cpuMs)) break;
+      first = false;
       bytes += job.bytes;
-      if (job.run() === false && !closed && !job.signal?.aborted && !jobs.has(job.id)) {
-        jobs.set(job.id, job);
-        break;
-      }
+      // Leave a yielding job in place unless run() cancelled or replaced it.
+      let done = true;
+      try { done = job.run() !== false; }
+      finally { if (done && jobs.get(job.id) === job) cancel(job.id); }
+      if (!done) break;
     }
     if (onSample) {
       const elapsedMs = now() - start;
       onSample({ elapsedMs, bytes, overrun: elapsedMs > cpuMs, pending: jobs.size, late });
     }
   }
-  return { enqueue, tick, cancel(id) { jobs.delete(id); }, get pending() { return jobs.size; },
-    pause() { paused = true; }, resume() { paused = false; }, dispose() { closed = true; jobs.clear(); } };
+  return { enqueue, tick, cancel, get pending() { return jobs.size; },
+    pause() { paused = true; }, resume() { paused = false; },
+    dispose() { closed = true; for (const id of jobs.keys()) cancel(id); } };
 }
