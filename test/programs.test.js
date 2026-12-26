@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as T from "three/tsl";
 import * as THREE from "three/webgpu";
 import { emitProgramLibrary } from "../src/webgpu/bake.js";
-import { createProgramLibrary, programKey } from "../src/webgpu/programs.js";
+import { createProgramLibrary, createProgramLookup, programKey } from "../src/webgpu/programs.js";
 
 test("prebuilt TSL factories keep their own variant and uniform binding", async () => {
   const source = `uniform float k;
@@ -36,4 +36,17 @@ test("prebuilt TSL factories keep their own variant and uniform binding", async 
   material.dispose();
   assert.throws(()=>graph.graph(source+" ",false), /Unregistered/);
   assert.throws(()=>emitProgramLibrary([{source:'void main(){while(true){}}'}]));
+});
+
+test("pre-split material roles resolve once per signature and reject absent variants", () => {
+  const source = "surface";
+  const key = programKey(source, { sky:1, map:1 });
+  const roles = { output: "foam", deform: "swell" };
+  const missing = [];
+  const table = { [key]:roles };
+  const lookup = createProgramLookup(table, id => missing.push(id));
+  assert.equal(lookup(source, { map:1, sky:1 }), roles);
+  assert.equal(lookup(source, { sky:1, map:1 }), roles);
+  assert.throws(() => lookup(source, { sky:1 }), /Unregistered WebGPU program/);
+  assert.deepEqual(missing, [programKey(source, { sky:1 })]);
 });

@@ -854,6 +854,12 @@ from `/webgpu/programs`. This is a drop-in graph factory for the material and fu
 adapters. No parser, shader source evaluation or dynamic code generation is required in
 the player. The supported subset is the same as the optional source reader. Rebuild after
 any source or macro change. A missing program reports its key and fails explicitly.
+For surfaces split across several material hooks, build a second table indexed by
+`programKey(source, defines)`. Store the keys of the compiled functions for each role.
+Use `createProgramLookup(table, onMissing)` to resolve those immutable records from
+the full signature. Bind the functions to the live uniforms with `createProgramGraph`.
+This keeps the boundaries of the shader stages in the authoring tool.
+
 Native NodeMaterial and Compute nodes do not need this compatibility step.
 
 For homogeneous media `createHomogeneousMedium` in `/webgpu/atmosphere` supplies the

@@ -68,7 +68,7 @@ export function createProgramGraph(THREE, T, instantiate) {
     // Reprojection targets can share a placeholder during warmup. Bind by
     // uniform, not by the UUID of whichever texture happens to be first.
     node.getUniformHash = () => texture.uuid;
-    return node.setUpdateMatrix(false);
+    return node;
   }
 
   function intrinsic(name, args) {
@@ -102,7 +102,7 @@ export function createProgramGraph(THREE, T, instantiate) {
       else {
         const value = uniforms[name]?.value;
         if (type === "sampler2D") {
-          node = T.texture(value ?? fallback).setUpdateMatrix(false);
+          node = T.texture(value ?? fallback);
           if (node.value.isDepthTexture) {
             const size = new Vector2();
             const update = () => size.set(node.value.image.width, node.value.image.height);
@@ -172,21 +172,26 @@ export function programKey(source, defines = {}) {
   return [id.length, a >>> 0, b >>> 0].map(n => n.toString(36)).join('-');
 }
 
-export function createProgramLibrary(THREE, T, programs, missing) {
-  const keys = new Map();
-  return createProgramGraph(THREE, T, (source, defines, context) => {
+// The same lookup can address an authoring-time table of material roles.
+// Its entries are immutable and shared. The per-material bindings are not.
+export function createProgramLookup(table, missing) {
+  const cache = new Map();
+  return (source, defines) => {
     const variant = JSON.stringify(defines ?? {}) + source;
-    let key = keys.get(variant);
-    if (!key) {
-      key = programKey(source, defines);
-      if (keys.size >= 256) keys.clear();
-      keys.set(variant, key);
-    }
-    const factory = programs[key];
-    if (!factory) {
+    if (cache.has(variant)) return cache.get(variant);
+    const key = programKey(source, defines);
+    if (!Object.hasOwn(table, key)) {
       missing?.(key);
       throw Error('Unregistered WebGPU program ' + key);
     }
-    return factory(context);
-  });
+    if (cache.size >= 256) cache.clear();
+    const entry = table[key];
+    cache.set(variant, entry);
+    return entry;
+  };
+}
+
+export function createProgramLibrary(THREE, T, programs, missing) {
+  const lookup = createProgramLookup(programs, missing);
+  return createProgramGraph(THREE, T, (source, defines, context) => lookup(source, defines)(context));
 }
