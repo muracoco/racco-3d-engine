@@ -5,7 +5,7 @@ import { NodeMaterial, QuadMesh } from "three/webgpu";
 import { createAssetCache } from "racco-3d-engine/assets";
 import { createChunkWorker } from "racco-3d-engine/worker";
 import { createChunkStream, createRangeStream, createFrameQueue } from "racco-3d-engine/chunks";
-import { compileTargets, submitProbe } from "racco-3d-engine/precompile";
+import { compileTargets, prepareVariants, submitProbe } from "racco-3d-engine/precompile";
 
 test("cold screen compilation keeps the real quad shader bound until cancellation drains", async () => {
   const barrier = Promise.withResolvers(), controller = new AbortController();
@@ -36,6 +36,24 @@ test("cold screen compilation keeps the real quad shader bound until cancellatio
   assert.equal(released, true);
   assert.equal(quad.material.vertexNode, initial);
   assert.deepEqual([target, face, mip, mrt], ["cube", 2, 1, "old"]);
+});
+
+test("variants restore all bindings for submission and clean up if the hook fails", async () => {
+  const events = [];
+  const renderer = {
+    getRenderTarget: () => null, setRenderTarget() {}, getMRT: () => null, setMRT() {},
+    async compileAsync() { await Promise.resolve(); events.push("compiled"); },
+    render() { events.push("draw"); }
+  };
+  const pass = {
+    scene: {}, target: new RenderTarget(4, 4),
+    bind(defer) { defer(() => events.push("restored")); },
+    beforeSubmit() { events.push("all"); }
+  };
+  await prepareVariants(renderer, [pass]);
+  pass.beforeSubmit = () => { throw Error("invalid bindings"); };
+  await assert.rejects(prepareVariants(renderer, [pass]), /invalid bindings/);
+  assert.deepEqual(events, ["compiled", "all", "draw", "restored", "compiled", "restored"]);
 });
 
 test("a failed one-pixel warm draw leaves the caller's attachments intact", () => {

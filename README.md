@@ -389,6 +389,8 @@ state changes with `defer(restore)`. Keep the renderer exclusive until completio
 Three compiles pipelines concurrently within a pass. Attachments change in order.
 The result includes wall time per pass in `elapsedMs`. Use `prepareVariants` for
 dormant variants requiring a one-pixel draw on an offscreen target or a compute step.
+Its synchronous `beforeSubmit()` hook can restore all instances after compiling a
+representative subset. Cleanup registered in `bind(defer)` also runs on hook failure.
 `submitProbe(renderer, target, draw)` also permits a standalone synchronous draw
 on a borrowed offscreen target with a one-pixel scissor and automatic clears off.
 

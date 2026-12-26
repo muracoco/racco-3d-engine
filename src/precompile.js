@@ -102,6 +102,8 @@ async function prepare(renderer, variants, submit, { signal, current = () => tru
       await renderer.compileAsync(scene, camera);
       check();
       if (submit) {
+        entry.beforeSubmit?.();
+        check();
         submitProbe(renderer, target, () => renderer.render(scene, camera));
         report.push({ name, prepared, colors: target.textures.length, depth: !!target.depthBuffer,
           samples: target.samples, size: [target.width, target.height], elapsedMs: performance.now() - start });
