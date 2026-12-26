@@ -65,3 +65,28 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   assert.equal(released, 3);
   target.dispose();
 });
+
+test("all objects in a view share one L2 irradiance binding", async () => {
+  const { createIrradianceKeys } = await import("racco-3d-engine/webgpu/irradiance");
+  const field = createIrradianceKeys(T,N,[0,1].map(at => ({
+    at, radiance: (dir,out) => out.set(1-at,.5,dir.y*.25+.75)
+  })));
+  const renderer = new T.WebGPURenderer({canvas:{width:1,height:1,style:{}}});
+  renderer.hasFeature = () => false;
+  renderer._bindings = undefined;
+  const material = new T.NodeMaterial();
+  material.fragmentNode = field.at(N.normalWorld);
+  const mesh = new T.Mesh(new T.PlaneGeometry(),material);
+  const builder = new T.WGSLNodeBuilder(mesh,renderer);
+  builder.scene = new T.Scene();
+  builder.camera = new T.PerspectiveCamera();
+  builder.build();
+  const probes = builder.getBindings().flatMap(group => group.bindings)
+    .filter(binding => binding.buffer?.length === 9*4);
+  assert.equal(probes.length,1);
+  assert.equal(probes[0].groupNode,N.renderGroup);
+  assert.equal(probes[0].groupNode.shared,true);
+  field.update(.7);
+  mesh.geometry.dispose();
+  material.dispose();
+});

@@ -20,7 +20,9 @@ export function createIrradianceKeys(T, N, keys) {
     return sh;
   });
   const active = probes[0].clone();
-  const packed = N.uniformArray(active.coefficients, 'vec3');
+  // A probe is immutable over one render. Sharing the binding avoids
+  // allocating and uploading the same 9 coefficients for every object.
+  const packed = N.uniformArray(active.coefficients, 'vec3').setGroup(N.renderGroup);
   let last = 0;
   function update(progress) {
     if (keys.length === 1) return;
