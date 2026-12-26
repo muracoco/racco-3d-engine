@@ -27,10 +27,51 @@ export async function precompileScene(renderer, scene, camera, { signal, scenePa
   signal?.throwIfAborted();
 }
 
-// Share one renderer and its own bounded asynchronous pipeline compiler.
-// A manifest describes the actual targets (including depth/MRT) and optional
-// compute work. Do not race or abandon a live compiler while it holds leases.
-export async function prepareVariants(renderer, variants, { signal, current = () => true } = {}) {
+// Compile the visible passes before the first real frame. Keep the renderer's
+// bounded parallelism *within* each pass and serialize changes of attachments.
+// No warm draw here: the next frame will submit these pipelines itself.
+export function compileTargets(renderer, targets, options) {
+  return prepare(renderer, targets, false, options);
+}
+
+// Dormant variants must also be submitted to their actual attachments.
+export function prepareVariants(renderer, variants, options) {
+  return prepare(renderer, variants, true, options);
+}
+
+// Prime one real offscreen layout without paying for a full-screen pass.
+// The callback must submit synchronously and must not explicitly clear.
+export function submitProbe(renderer, target, draw) {
+  const old = renderer.getRenderTarget(), oldMRT = renderer.getMRT();
+  const face = renderer.getActiveCubeFace?.(), mip = renderer.getActiveMipmapLevel?.();
+  const scissor = target.scissor.clone(), test = target.scissorTest, clear = renderer.autoClear;
+  try {
+    target.scissor.set(0, 0, 1, 1);
+    target.scissorTest = true;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(target);
+    return draw();
+  } finally {
+    renderer.autoClear = clear;
+    target.scissor.copy(scissor);
+    target.scissorTest = test;
+    renderer.setRenderTarget(old, face, mip);
+    renderer.setMRT(oldMRT);
+  }
+}
+
+// r188 QuadMesh temporarily selects a vertex-index shader in render(). The
+// material has its ordinary vertexNode again before compileAsync can finish.
+// Capture that exact node without drawing and keep it through the last item.
+function bindQuad(quad, release) {
+  const material = quad.material, previous = material.vertexNode;
+  let vertex;
+  quad.render({ render() { vertex = material.vertexNode; } });
+  material.vertexNode = vertex;
+  release.push(() => { material.vertexNode = previous; });
+}
+
+async function prepare(renderer, variants, submit, { signal, current = () => true } = {}) {
   function check() {
     signal?.throwIfAborted();
     if (!current()) throw new DOMException("Stale preparation", "AbortError");
@@ -38,36 +79,38 @@ export async function prepareVariants(renderer, variants, { signal, current = ()
   const report = [];
   for (const entry of variants) {
     check();
-    if (entry.compute) {
+    const start = performance.now();
+    if (submit && entry.compute) {
       await entry.compute();
       check();
-      report.push({ name: entry.name, compute: true });
+      report.push({ name: entry.name, compute: true, elapsedMs: performance.now() - start });
       continue;
     }
-    const { scene, camera, target, mrt = null, name } = entry;
+    const { scene, camera = scene.camera, target, mrt = null, name } = entry;
     const old = renderer.getRenderTarget(), oldMRT = renderer.getMRT();
-    const scissor = target.scissor.clone(), test = target.scissorTest, clear = renderer.autoClear;
+    const face = renderer.getActiveCubeFace?.(), mip = renderer.getActiveMipmapLevel?.();
+    const clear = renderer.autoClear;
     const release = [];
     try {
       const prepared = entry.bind?.(fn => release.push(fn));
       check();
+      if (scene.isQuadMesh) bindQuad(scene, release);
       renderer.setRenderTarget(target);
       renderer.setMRT(mrt);
+      // Never race an abort against the native compiler. It still borrows
+      // the materials, the active render context and this device's bindings.
       await renderer.compileAsync(scene, camera);
       check();
-      // Submit real work on the original attachments. No extra full-size
-      // target, presentation, animation update, FX emission or history swap.
-      target.scissor.set(0, 0, 1, 1);
-      target.scissorTest = true;
-      renderer.autoClear = false;
-      renderer.render(scene, camera);
-      report.push({ name, prepared, colors: target.textures.length, depth: !!target.depthBuffer,
-        samples: target.samples, size: [target.width, target.height] });
+      if (submit) {
+        submitProbe(renderer, target, () => renderer.render(scene, camera));
+        report.push({ name, prepared, colors: target.textures.length, depth: !!target.depthBuffer,
+          samples: target.samples, size: [target.width, target.height], elapsedMs: performance.now() - start });
+      } else {
+        report.push({ name, prepared, elapsedMs: performance.now() - start });
+      }
     } finally {
       renderer.autoClear = clear;
-      target.scissor.copy(scissor);
-      target.scissorTest = test;
-      renderer.setRenderTarget(old);
+      renderer.setRenderTarget(old, face, mip);
       renderer.setMRT(oldMRT);
       for (let i = release.length - 1; i >= 0; i--) release[i]();
     }

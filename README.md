@@ -381,6 +381,17 @@ Open `/?demo=pipeline`. Import `precompileScene` from
 Classic WebGL uses cancellable parallel-compile polling. Native compilation
 finishes before a superseded result is discarded.
 
+For WebGPU first-frame passes, `await compileTargets(renderer, passes, { signal, current })`
+from the same entry point before drawing. Each pass supplies `{ name, scene, camera, target, mrt }`.
+Use the actual objects and attachments, including `target: null` for the screen.
+A `QuadMesh` can provide its own camera. Optional `bind(defer)` registers temporary
+state changes with `defer(restore)`. Keep the renderer exclusive until completion.
+Three compiles pipelines concurrently within a pass. Attachments change in order.
+The result includes wall time per pass in `elapsedMs`. Use `prepareVariants` for
+dormant variants requiring a one-pixel draw on an offscreen target or a compute step.
+`submitProbe(renderer, target, draw)` also permits a standalone synchronous draw
+on a borrowed offscreen target with a one-pixel scissor and automatic clears off.
+
 ```js
 import { createRenderPipeline } from "racco-3d-engine/pipeline";
 const pipeline = createRenderPipeline(renderer, scene, camera, {

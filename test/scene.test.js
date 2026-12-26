@@ -1,9 +1,63 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DataTexture, Group } from "three";
+import { DataTexture, Group, RenderTarget } from "three";
+import { NodeMaterial, QuadMesh } from "three/webgpu";
 import { createAssetCache } from "racco-3d-engine/assets";
 import { createChunkWorker } from "racco-3d-engine/worker";
 import { createChunkStream, createRangeStream, createFrameQueue } from "racco-3d-engine/chunks";
+import { compileTargets, submitProbe } from "racco-3d-engine/precompile";
+
+test("cold screen compilation keeps the real quad shader bound until cancellation drains", async () => {
+  const barrier = Promise.withResolvers(), controller = new AbortController();
+  const quad = new QuadMesh(new NodeMaterial()), initial = quad.material.vertexNode;
+  let expected, released = false;
+  quad.render({ render() { expected = quad.material.vertexNode; } });
+  assert.notEqual(expected, initial);
+  let target = "cube", face = 2, mip = 1, mrt = "old";
+  const renderer = {
+    getRenderTarget: () => target, getActiveCubeFace: () => face, getActiveMipmapLevel: () => mip,
+    setRenderTarget(t, f = 0, m = 0) { target = t; face = f; mip = m; },
+    getMRT: () => mrt, setMRT(value) { mrt = value; },
+    async compileAsync(scene, camera) {
+      await barrier.promise;
+      assert.equal(camera, quad.camera);
+      assert.equal(scene.material.vertexNode, expected);
+      assert.deepEqual([target, face, mip, mrt], [null, 0, 0, null]);
+    },
+    render: () => assert.fail("first frame submitted twice")
+  };
+  const pending = compileTargets(renderer, [{
+    scene: quad, target: null, bind(defer) { defer(() => { released = true; }); }
+  }, { bind: () => assert.fail("stale pass") }], { signal: controller.signal });
+  controller.abort();
+  assert.equal(released, false);
+  barrier.resolve();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(released, true);
+  assert.equal(quad.material.vertexNode, initial);
+  assert.deepEqual([target, face, mip, mrt], ["cube", 2, 1, "old"]);
+});
+
+test("a failed one-pixel warm draw leaves the caller's attachments intact", () => {
+  const buffer = new RenderTarget(32, 32);
+  buffer.scissor.set(2, 3, 16, 18);
+  const renderer = {
+    autoClear: true, target: null, mrt: null,
+    getRenderTarget() { return this.target; }, setRenderTarget(t) { this.target = t; },
+    getMRT() { return this.mrt; }, setMRT(value) { this.mrt = value; }
+  };
+  assert.throws(() => submitProbe(renderer, buffer, () => {
+    assert.equal(renderer.target, buffer);
+    assert.equal(renderer.autoClear, false);
+    assert.deepEqual(buffer.scissor.toArray(), [0, 0, 1, 1]);
+    assert.ok(buffer.scissorTest);
+    renderer.setMRT("temporary");
+    throw Error("draw failed");
+  }), /draw failed/);
+  assert.deepEqual([renderer.target, renderer.mrt, renderer.autoClear], [null, null, true]);
+  assert.deepEqual(buffer.scissor.toArray(), [2, 3, 16, 18]);
+  assert.equal(buffer.scissorTest, false);
+});
 
 test("budget evicts idle textures before shared leases and reports pinned bytes", () => {
   const disposed = [], pressure = [];
