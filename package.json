@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.js",
     "./runtime": "./src/runtime.js",
+    "./readiness": "./src/readiness.js",
     "./decoder": "./src/decoder.js",
     "./core": "./src/core.js",
     "./batches": "./src/batches.js",

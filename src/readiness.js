@@ -180,6 +180,9 @@ export async function waitForSubmission(renderer, timeout = 20000, { signal, for
   }
 }
 
+// Keep createFrameTrace for existing consumers of the root entry.
+export { createFrameTrace as createStallTrace };
+
 // Bound diagnostic storage even for long sessions. The caller controls opt-in.
 export function createFrameTrace(limit = 80) {
   const events = [];

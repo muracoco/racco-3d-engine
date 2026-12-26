@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DataTexture, Group, RenderTarget, Vector3 } from "three";
+import { DataTexture, Group, RenderTarget, Vector3, Vector4 } from "three";
 import { NodeMaterial, QuadMesh } from "three/webgpu";
 import { uniform } from "three/tsl";
 import { createWaterFlight } from "racco-3d-engine/fx/fluid";
@@ -76,6 +76,33 @@ test("variants restore all bindings for submission and clean up if the hook fail
   pass.beforeSubmit = () => { throw Error("invalid bindings"); };
   await assert.rejects(prepareVariants(renderer, [pass]), /invalid bindings/);
   assert.deepEqual(events, ["compiled", "all", "draw", "restored", "compiled", "restored"]);
+});
+
+test("screen probes detach MRT and restore the screen and cube face even on failure", async () => {
+  const rect = new Vector4(12, 14, 200, 240);
+  let target = "cube", mrt = "buffers", face = 3, mip = 2, enabled = false;
+  const renderer = {
+    autoClear: true,
+    getRenderTarget: () => target, getActiveCubeFace: () => face, getActiveMipmapLevel: () => mip,
+    setRenderTarget(t, f = 0, m = 0) { target = t; face = f; mip = m; },
+    getMRT: () => mrt, setMRT(value) { mrt = value; },
+    getScissor: out => out.copy(rect),
+    setScissor(x, y, w, h) { x.isVector4 ? rect.copy(x) : rect.set(x, y, w, h); },
+    getScissorTest: () => enabled, setScissorTest(value) { enabled = value; },
+    async compileAsync() {},
+    render() {
+      assert.deepEqual([target, mrt, enabled, renderer.autoClear], [null, null, true, false]);
+      assert.deepEqual(rect.toArray(), [0, 0, 1, 1]);
+    }
+  };
+  assert.throws(() => submitProbe(renderer, null, () => {
+    renderer.render();
+    throw Error("draw failed");
+  }), /draw failed/);
+  const [result] = await prepareVariants(renderer, [{ scene: {}, target: null }]);
+  assert.equal(result.screen, true);
+  assert.deepEqual([target, face, mip, mrt, enabled, renderer.autoClear], ["cube", 3, 2, "buffers", false, true]);
+  assert.deepEqual(rect.toArray(), [12, 14, 200, 240]);
 });
 
 test("a failed one-pixel warm draw leaves the caller's attachments intact", () => {

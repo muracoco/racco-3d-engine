@@ -107,6 +107,8 @@ async function startPhysics() {
 | パス | 使い始める API と役割 |
 | --- | --- |
 | ルート、`/runtime`、`/timing` | ルートの `selectRenderer`、`/runtime` の `createRuntime({ timing })`。時計は `runtime.clock` を使い、計測が必要なら `/timing` の `FrameTimeSampler` を使う |
+| `/readiness` | `prepareResources` で描画準備、`createStallTrace` で長いフレームとイベントを記録 |
+| `/webgpu/pass-plan`、`/webgpu/trace` | `createPassPlan` で描画順を定義。必要なときだけ `createPresentationTrace` と `attachPassTrace` で[パス別に計測](#frame-and-pass-tracing) |
 | `/core` | `await loadCore()` で ABI 2 を取得。`createSpatialIndex` の `attach(core)` で空間検索、`createCoreRenderPass(core)` で描画準備。直接作ったバッチは `core.release_batch(id)` で返す |
 | `/precompile`、`/pipeline` | `precompileScene` で事前準備。`createRenderPipeline(renderer, scene, camera)` → `await prepare("ultra")` → 毎描画で `render()`。終了時は `runtime.forget(pipeline)` 後に `await pipeline.dispose()` |
 | `/physics`、`/navigation` | `createJoltWorld`、`createNavigation(meshesOrBytes)` を await し、固定更新で各 `step(dt)` を呼ぶ。`/navigation/bake` の `bakeNavigation` は事前生成用 |
@@ -388,11 +390,16 @@ A `QuadMesh` can provide its own camera. Optional `bind(defer)` registers tempor
 state changes with `defer(restore)`. Keep the renderer exclusive until completion.
 Three compiles pipelines concurrently within a pass. Attachments change in order.
 The result includes wall time per pass in `elapsedMs`. Use `prepareVariants` for
-dormant variants requiring a one-pixel draw on an offscreen target or a compute step.
+dormant variants requiring a one-pixel draw on an offscreen target, the screen (`target: null`), or a compute step.
 Its synchronous `beforeSubmit()` hook can restore all instances after compiling a
 representative subset. Cleanup registered in `bind(defer)` also runs on hook failure.
 `submitProbe(renderer, target, draw)` also permits a standalone synchronous draw
-on a borrowed offscreen target with a one-pixel scissor and automatic clears off.
+on a borrowed offscreen target. For the actual presentation pass use
+`submitProbe(renderer, null, () => renderer.render(scene, camera))` while the
+loading screen still covers the canvas. Both paths disable automatic clears and
+restrict drawing to a 1×1 scissor in renderer units. Do not clear explicitly or
+change the scissor in the callback. The probe restores attachments, scissor and
+automatic clears on return or throw. It does not restore overwritten pixels.
 
 ```js
 import { createRenderPipeline } from "racco-3d-engine/pipeline";
@@ -746,6 +753,49 @@ packs one-based candidate plane indices in the low and high nibbles. Zero
 means unknown. Always check the current plane before rejecting a box, then
 use normal CPU frustum tests for remaining instances. Small or overflowing
 batches can use the original CPU path. No render step awaits GPU results.
+
+### Frame and pass tracing
+
+長いフレームを調べるには、診断時のみ `runtime.enable` 内で `racco-3d-engine/readiness` を読み込む。
+`const log = createStallTrace(80)` で直近80件を保持し、`log.record("ready")` で節目を記録する。
+毎描画の直後に `log.frame(startMs, submitMs, () => ({ stage }))` を呼ぶ。更新前と描画送信前の
+`performance.now()` を渡すと、開始間隔または処理時間が100 ms以上のときだけ詳細を記録する。
+`log.snapshot()` はイベント配列を返す。
+
+パス単位で調べる場合は、初期化済みのレンダラーとその子スコープ `owner` を使う。
+以下は既存の描画ループから `draw` を呼ぶ例。計測なしでも `plan.run()` だけで順に実行できる。
+
+```js
+const plan = await runtime.enable(async () => {
+  const { createPassPlan } = await import("racco-3d-engine/webgpu/pass-plan");
+  return createPassPlan({}, [{ name: "scene", run: () => renderer.render(scene, camera) }]);
+}, owner);
+
+let trace, timer;
+if (diagnostics && renderer.backend?.isWebGPUBackend) {
+  timer = await runtime.enable(async () => {
+    const { createPresentationTrace, attachPassTrace } = await import("racco-3d-engine/webgpu/trace");
+    trace = createPresentationTrace();
+    return attachPassTrace(renderer.backend, trace);
+  }, owner);
+}
+
+function draw(phase, distance) {
+  trace?.begin(phase, distance);
+  timer?.begin();
+  try { plan.run(timer); }
+  finally { timer?.end(); trace?.end(); }
+}
+```
+
+`plan.run` に渡すのは `pass(name)` を持つタイマー。結果は `trace.snapshot().frames` で確認する。
+GPU時間は非同期で届き、タイムスタンプ非対応時や未取得時のパス時間は `null` になる。
+リソースを指定する場合は `{ format, size, usage, alpha, lifetime, target }` と各パスの
+`reads`・`writes` を宣言する。`owner.dispose()` で計測フックを解除し、プランが第3引数の
+`{ allocate }` で作成した `scratch` だけを破棄する。`external` と `history` は貸し手が解放する。
+
+既存の `createFrameTrace` はルートと `/readiness` では `createStallTrace`、
+`/webgpu/trace` では `createPresentationTrace` の別名として利用できる。
 
 ### Screen-space optics
 

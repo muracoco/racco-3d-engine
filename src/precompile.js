@@ -1,3 +1,4 @@
+import { Vector4 } from "three";
 import { prepareResources } from "./readiness.js";
 
 // Classic WebGLRenderer.compileAsync owns an uncancellable setTimeout loop.
@@ -39,24 +40,38 @@ export function prepareVariants(renderer, variants, options) {
   return prepare(renderer, variants, true, options);
 }
 
-// Prime one real offscreen layout without paying for a full-screen pass.
+// Prime the screen (null) or a real offscreen layout without paying for a full-screen pass.
 // The callback must submit synchronously and must not explicitly clear.
 export function submitProbe(renderer, target, draw) {
-  const old = renderer.getRenderTarget(), oldMRT = renderer.getMRT();
+  const screen = target === null;
+  const old = renderer.getRenderTarget(), oldMRT = renderer.getMRT?.();
   const face = renderer.getActiveCubeFace?.(), mip = renderer.getActiveMipmapLevel?.();
-  const scissor = target.scissor.clone(), test = target.scissorTest, clear = renderer.autoClear;
+  const scissor = screen ? renderer.getScissor(new Vector4()) : target.scissor.clone();
+  const test = screen ? renderer.getScissorTest() : target.scissorTest;
+  const clear = renderer.autoClear;
   try {
-    target.scissor.set(0, 0, 1, 1);
-    target.scissorTest = true;
     renderer.autoClear = false;
+    if (screen) {
+      renderer.setMRT?.(null);
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setScissorTest(true);
+    } else {
+      target.scissor.set(0, 0, 1, 1);
+      target.scissorTest = true;
+    }
     renderer.setRenderTarget(target);
     return draw();
   } finally {
     renderer.autoClear = clear;
-    target.scissor.copy(scissor);
-    target.scissorTest = test;
+    if (screen) {
+      renderer.setScissor(scissor);
+      renderer.setScissorTest(test);
+    } else {
+      target.scissor.copy(scissor);
+      target.scissorTest = test;
+    }
     renderer.setRenderTarget(old, face, mip);
-    renderer.setMRT(oldMRT);
+    renderer.setMRT?.(oldMRT);
   }
 }
 
@@ -105,7 +120,8 @@ async function prepare(renderer, variants, submit, { signal, current = () => tru
         entry.beforeSubmit?.();
         check();
         submitProbe(renderer, target, () => renderer.render(scene, camera));
-        report.push({ name, prepared, colors: target.textures.length, depth: !!target.depthBuffer,
+        report.push(target === null ? { name, prepared, screen: true, elapsedMs: performance.now() - start }
+          : { name, prepared, colors: target.textures.length, depth: !!target.depthBuffer,
           samples: target.samples, size: [target.width, target.height], elapsedMs: performance.now() - start });
       } else {
         report.push({ name, prepared, elapsedMs: performance.now() - start });

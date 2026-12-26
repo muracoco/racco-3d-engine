@@ -20,6 +20,9 @@ function snapshot(r) {
     materials: Array.from(materials.subarray(0, r.materialCount)),
     passes: names.slice(0, count).map((name, i) => ({ name, ms: Number.isFinite(times[i]) ? times[i] : null })) };
 }
+// Keep createFrameTrace for existing consumers of /webgpu/trace.
+export { createFrameTrace as createPresentationTrace };
+
 export function createFrameTrace() {
   const frames = Array.from({ length: 600 }, row);
   const stalls = Array.from({ length: 64 }, row);
