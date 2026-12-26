@@ -315,6 +315,57 @@ remain owned by the caller.
   dispose the geometry to discard a pending result. Call the returned handle's
   `dispose()` to detach. Omit options for the original main-thread path.
 
+### Optional range streaming
+
+Use the existing runtime and replace its scope when the device, route or
+quality changes. For example, supply application-specific functions to
+load numeric data, prepare a disposable chunk and attach it to the scene.
+
+```js
+const scope = runtime.scope();
+const stream = await runtime.enable(async () => {
+  const { createRangeStream } = await import("racco-3d-engine/chunks");
+  return createRangeStream({ load, decode, mount, downloads: 3, decodes: 1, onLate });
+}, scope);
+stream.update([{ id: "ridge", priority: 1, deadline: performance.now() + 500 }], ["valley"]);
+```
+
+Call `update(requests, retainIds)` as priorities change. Retention never starts
+a new request. The stream owns the result of `load(id, signal)`, optional
+`decode(raw, id, signal)` and synchronous `mount(content, id)` publication.
+Provide `dispose()` on owned results to detach objects and release leases.
+Raw inputs are disposed after decode unless the decoder returns the same object.
+P0 precedes P1–P4, then earlier absolute deadlines (performance clock in ms)
+and insertion order. Within `lead` ms (default 100), promote background jobs
+to P1. `onLate(id, delayMs)` fires once per missed deadline at update or completion.
+For skiing, choose P0 for contact and nearby gates, P1 for visible terrain
+and skyline, P2 for the route ahead, P3 for decoration and P4 for replay.
+Promote around bends and for shadow casters in the application.
+
+- From `/chunks`, use `createFrameQueue({ cpuMs: 1, gpuBytes: 1048576, onSample })`.
+  Call `enqueue({ id, priority, deadline, signal, bytes, costMs, run })` with
+  synchronous slices. Resubmitting the same ID replaces pending work. Return
+  `false` to continue next frame. Split large transfers and publish only after
+  the last slice. Call `tick({ slow })` once per presentation, not per simulation
+  update. Slow frames defer background work. Pause and resume with visibility.
+  Samples report elapsedMs, bytes, overrun, pending and late. Work is cooperative,
+  so a single call cannot be preempted.
+- From `/worker`, use `createChunkWorker({ create: () => new Worker(url, { type: "module" }), bytes, fallback: write })`
+  inside the runtime. The worker entry calls `runChunkWorker(write)`.
+  `write(input, buffer, id, signal)` fills one of two scratch buffers and returns
+  metadata. Split larger jobs in the caller. Await `run(id, input, { signal })`
+  within decode. Copy needed data from the returned `buffer` and `meta`, then
+  call `release()` in finally. Inputs are cloned. For unavailable workers,
+  use a budgeted fallback or precomputed data. Pause, release leases and await
+  `drain()` before replacing the owner. Close the scope on exit.
+- From `/assets`, await `cache.acquireAsync(key, signal => fetchAsset(signal),
+  { signal, priority, reserve, estimate })`. Include version, LOD, quality
+  and device generation in compatible CPU/GPU keys. Concurrent callers share
+  one fetch, with one release per lease. `reserve` estimates pending bytes.
+  If active plus reserved bytes would exceed budget, P2–P4 requests reject
+  with QuotaExceededError. Retry after pressure falls. `usage()` reports
+  activeBytes, idleBytes, pendingBytes and pending count.
+
 ## Quality and precompilation
 
 Open `/?demo=pipeline`. Import `precompileScene` from

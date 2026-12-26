@@ -1,6 +1,7 @@
 import { TextureUtils } from "three";
 
 export function estimateAssetBytes(asset) {
+  if (ArrayBuffer.isView(asset) || asset instanceof ArrayBuffer) return asset.byteLength;
   if (asset.isBufferGeometry) {
     const buffers = new Set();
     let bytes = 0;
@@ -39,17 +40,18 @@ export function estimateAssetBytes(asset) {
 // The cache owns individual resources. A key and object must identify each other.
 export function createAssetCache({ budget, onPressure = console.warn }) {
   if (!Number.isFinite(budget) || budget < 0) throw new RangeError("Invalid byte budget");
-  const entries = new Map(), idle = new Set(), owners = new WeakMap();
-  let bytes = 0, closed = false;
+  const entries = new Map(), idle = new Set(), owners = new WeakMap(), pending = new Map();
+  let bytes = 0, reserved = 0, closed = false;
   function evict(entry) {
     idle.delete(entry);
     entries.delete(entry.key);
     owners.delete(entry.asset);
     bytes -= entry.size;
-    entry.asset.dispose();
+    entry.asset.dispose?.();
   }
   function acquire(key, create, estimate = estimateAssetBytes) {
     if (closed) throw new Error("Cache closed");
+    if (pending.has(key)) throw new Error("Use acquireAsync for a pending asset");
     let entry = entries.get(key);
     if (!entry) {
       const asset = create();
@@ -77,9 +79,69 @@ export function createAssetCache({ budget, onPressure = console.warn }) {
       }
     };
   }
+  function usage() {
+    let idleBytes = 0;
+    for (const entry of idle) idleBytes += entry.size;
+    return { activeBytes: bytes - idleBytes, idleBytes, pendingBytes: reserved, pending: pending.size };
+  }
+  function forget(task) {
+    if (pending.get(task.key) !== task) return;
+    pending.delete(task.key);
+    reserved -= task.reserve;
+  }
+  async function fetchAsset(task, create, estimate) {
+    const { key, controller: { signal }, clients } = task;
+    let asset;
+    try {
+      asset = await create(signal);
+      signal.throwIfAborted();
+      forget(task);
+      for (const client of clients) {
+        const lease = acquire(key, () => asset, estimate);
+        client.resolve(lease);
+      }
+    } catch (error) {
+      forget(task);
+      for (const client of clients) client.reject(error);
+      if (asset && !owners.has(asset)) asset.dispose?.();
+    } finally {
+      for (const client of clients) client.signal?.removeEventListener("abort", client.cancel);
+      clients.clear();
+    }
+  }
+  async function acquireAsync(key, create, { signal, estimate = estimateAssetBytes, reserve = 0, priority = 1 } = {}) {
+    signal?.throwIfAborted();
+    if (closed) throw new Error("Cache closed");
+    if (entries.has(key)) return acquire(key, create, estimate);
+    if (!Number.isFinite(reserve) || reserve < 0) throw RangeError("Invalid asset reservation");
+    let task = pending.get(key);
+    const first = !task;
+    if (first) {
+      if (priority > 1 && usage().activeBytes + reserved + reserve > budget)
+        throw new DOMException("Asset budget exhausted", "QuotaExceededError");
+      task = { key, controller: new AbortController(), clients: new Set(), reserve };
+      pending.set(key, task);
+      reserved += reserve;
+    }
+    return new Promise((resolve, reject) => {
+      const client = { resolve, reject, signal, cancel() {
+        signal?.removeEventListener("abort", client.cancel);
+        task.clients.delete(client);
+        reject(signal?.reason ?? new DOMException("Cache closed", "AbortError"));
+        if (!task.clients.size) {
+          forget(task);
+          task.controller.abort();
+        }
+      } };
+      task.clients.add(client);
+      signal?.addEventListener("abort", client.cancel, { once: true });
+      if (first) void fetchAsset(task, create, estimate);
+    });
+  }
   function dispose() {
     closed = true;
+    for (const task of pending.values()) for (const client of task.clients) client.cancel();
     for (const entry of idle) evict(entry);
   }
-  return { acquire, dispose, get bytes() { return bytes; } };
+  return { acquire, acquireAsync, usage, dispose, get bytes() { return bytes; } };
 }

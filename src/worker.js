@@ -99,3 +99,141 @@ export function runSimulationWorker(create) {
     }
   };
 }
+
+// Job inputs are cloned. Only two dedicated scratch buffers can cross the
+// worker boundary. Consumers return their lease after copying out live views.
+export function createChunkWorker({ create, bytes, fallback }) {
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) throw RangeError("Invalid chunk buffer size");
+  const waiting = new Set(), running = new Map(), free = [], drains = new Set();
+  let worker, failure, paused = false, closed = false, serial = 0, allocated = 0, borrowed = 0;
+  function notify() {
+    if (running.size || waiting.size || borrowed) return;
+    for (const resolve of drains) resolve();
+    drains.clear();
+  }
+  function finish(token, buffer, meta, error) {
+    const job = running.get(token);
+    if (!job) return;
+    running.delete(token);
+    job.signal?.removeEventListener("abort", job.cancel);
+    borrowed++;
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      borrowed--;
+      if (!closed) free.push(buffer);
+      pump();
+      notify();
+    }
+    if (error || job.controller.signal.aborted) {
+      job.reject(error ?? job.controller.signal.reason);
+      release();
+    } else job.resolve({ buffer, meta, release });
+  }
+  async function local(job, buffer, reason) {
+    try {
+      job.controller.signal.throwIfAborted();
+      if (!fallback) throw reason;
+      const meta = await fallback(job.input, buffer, job.id, job.controller.signal);
+      finish(job.token, buffer, meta);
+    } catch (error) { finish(job.token, buffer, null, error); }
+  }
+  function fail(error) {
+    failure = error;
+    worker?.terminate();
+    worker = null;
+    for (const job of [...running.values()]) {
+      if (job.remote) {
+        job.remote = false;
+        void local(job, new ArrayBuffer(bytes), failure);
+      }
+    }
+  }
+  function init() {
+    worker = create();
+    worker.onmessage = ({ data: { token, buffer, meta, error } }) => {
+      if (!running.get(token)?.remote) return;
+      finish(token, buffer, meta, error ? Error(error) : null);
+    };
+    worker.onerror = event => { event.preventDefault?.(); fail(Error(event.message)); };
+    worker.onmessageerror = () => fail(Error("Unreadable chunk worker message"));
+  }
+  function pump() {
+    while (!paused && !closed && waiting.size && (free.length || allocated < 2)) {
+      const job = waiting.values().next().value;
+      waiting.delete(job);
+      running.set(job.token, job);
+      if (!free.length) {
+        free.push(new ArrayBuffer(bytes));
+        allocated++;
+      }
+      const buffer = free.pop();
+      try {
+        if (!worker && !failure) init();
+        if (!worker) void local(job, buffer, failure);
+        else {
+          job.remote = true;
+          const { id, token, input } = job;
+          worker.postMessage({ type: "job", id, token, input, buffer }, [buffer]);
+        }
+      } catch (error) {
+        job.remote = false;
+        fail(error);
+        void local(job, buffer, error);
+      }
+    }
+  }
+  function run(id, input, { signal } = {}) {
+    return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      if (closed || paused) throw new DOMException("Worker inactive", "AbortError");
+      const job = { id, token: ++serial, input, signal, resolve, reject, controller: new AbortController() };
+      job.cancel = () => {
+        if (job.controller.signal.aborted) return;
+        job.controller.abort(signal?.reason);
+        signal?.removeEventListener("abort", job.cancel);
+        waiting.delete(job);
+        reject(job.controller.signal.reason);
+        if (job.remote && !closed) worker.postMessage({ type: "cancel", token: job.token });
+        notify();
+      };
+      signal?.addEventListener("abort", job.cancel, { once: true });
+      waiting.add(job);
+      pump();
+    });
+  }
+  function pause() {
+    paused = true;
+    for (const job of waiting) job.cancel();
+    for (const job of running.values()) job.cancel();
+  }
+  function dispose() {
+    closed = true;
+    pause();
+    worker?.terminate();
+    worker = null;
+    running.clear();
+    free.length = 0;
+    notify();
+  }
+  function drain() {
+    return new Promise(resolve => { drains.add(resolve); notify(); });
+  }
+  return { run, pause, drain, resume() { paused = false; }, dispose };
+}
+
+export function runChunkWorker(write) {
+  const running = new Map();
+  globalThis.onmessage = async ({ data: { type, token, id, input, buffer } }) => {
+    if (type === "cancel") return running.get(token)?.abort();
+    const controller = new AbortController();
+    running.set(token, controller);
+    try {
+      const meta = await write(input, buffer, id, controller.signal);
+      postMessage({ token, buffer, meta }, [buffer]);
+    } catch (error) {
+      postMessage({ token, buffer, error: String(error) }, [buffer]);
+    } finally { running.delete(token); }
+  };
+}
