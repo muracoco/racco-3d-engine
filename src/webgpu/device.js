@@ -240,6 +240,12 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     };
     install?.(renderer);
     renderer.onDeviceLost = info => fail(info.message || "device lost");
+    // Three r188 filters reason="destroyed". The externally supplied device
+    // can be released independently of its live renderer, including while
+    // no frames are submitted. Normal owner disposal sets disposed first.
+    device.lost.then(info => {
+      if (!disposed && info.reason === "destroyed") fail(info.message || "device destroyed");
+    });
     state.fail = fail;
     device.addEventListener("uncapturederror", event => fail(event.error.message));
     await renderer.setAnimationLoop(() => {

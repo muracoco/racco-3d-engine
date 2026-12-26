@@ -198,6 +198,8 @@ or when capacity is exceeded, `rebuild` returns false and queries scan the
 same bounds without dropping candidates. Dispose the index to release its
 batch. Rebuilding only changes live entries and reuses their IDs.
 
+A live renderer made with `createWebGPURenderer` reports an externally destroyed device through `onFailure` once, even when no frame is pending. Call `renderer.dispose()` to retire the owner normally without requesting recovery.
+
 ## Limits
 
 Three.js is pinned to 0.188.0. Some WebGPU helpers use its internal APIs; check compatibility before upgrading. Initialization fallback and the module boundary are covered by tests; native rendering and hardware performance depend on the browser, GPU, and scene. No real-device performance claim is made for this standalone version.
