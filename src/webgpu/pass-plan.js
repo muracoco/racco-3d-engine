@@ -1,11 +1,12 @@
 // One immutable execution order per owner/generation. External attachments
 // (including ping-pong histories) always stay with their original owner.
-// Only scratch images with an identical complete descriptor may alias.
+// Scratch images are allocated here. A transient is a fully overwritten
+// image supplied by a caller that also manages resizing and disposal.
 export function createPassPlan(resources, passes, { allocate } = {}) {
   const table = new Map(), pool = [], bindings = Object.create(null);
   for (const [name, resource] of Object.entries(resources)) {
     const { format, size, usage, alpha, lifetime = 'external' } = resource;
-    if (!format || !size || !usage || !alpha || !['external','history','scratch'].includes(lifetime))
+    if (!format || !size || !usage || !alpha || !['external','history','scratch','transient'].includes(lifetime))
       throw new TypeError('Incomplete attachment: ' + name);
     table.set(name, { resource, lifetime, first: Infinity, last: -1, written: false });
     bindings[name] = resource.target;
@@ -16,7 +17,7 @@ export function createPassPlan(resources, passes, { allocate } = {}) {
       const entry = table.get(key);
       if (!entry) throw new Error(name + ': unknown ' + key);
       if (reads.includes(key) && writes.includes(key)) throw new Error(name + ': feedback on ' + key);
-      if (reads.includes(key) && entry.lifetime === 'scratch' && !entry.written)
+      if (reads.includes(key) && (entry.lifetime === 'scratch' || entry.lifetime === 'transient') && !entry.written)
         throw new Error(name + ': uninitialized ' + key);
       entry.first = Math.min(entry.first, index);
       entry.last = index;
@@ -24,6 +25,25 @@ export function createPassPlan(resources, passes, { allocate } = {}) {
     }
     return { name, reads: [...reads], writes: [...writes], run };
   });
+  // Validate borrowed transient aliases even when an external binding
+  // appears after its temporary sibling. Alpha semantics may change at a
+  // full overwrite. Sample count, usage, mips and layout may not.
+  const uses = new Map();
+  for (const [name, entry] of table) {
+    const { target, alpha, lifetime, ...descriptor } = entry.resource;
+    if (entry.lifetime === 'transient' && !target) throw new Error('Missing transient: ' + name);
+    if (!target) continue;
+    const key = JSON.stringify(descriptor);
+    const other = uses.get(target) ?? [];
+    for (const prior of other) {
+      if (entry.lifetime !== 'transient' && prior.lifetime !== 'transient') continue;
+      if (entry.lifetime !== prior.lifetime || key !== prior.key ||
+          (entry.first <= prior.last && prior.first <= entry.last))
+        throw new Error('Unsafe alias: ' + prior.name + ' / ' + name);
+    }
+    other.push({ name, key, lifetime: entry.lifetime, first: entry.first, last: entry.last });
+    uses.set(target, other);
+  }
   let closed = false;
   function dispose() {
     if (closed) return;
