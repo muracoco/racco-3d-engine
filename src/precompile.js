@@ -40,6 +40,30 @@ export function prepareVariants(renderer, variants, options) {
   return prepare(renderer, variants, true, options);
 }
 
+// Coalesce dormant variants into an existing synchronous scene pass. One
+// manifest per renderer. A generation is the object owning the geometry, and
+// a layout identifies its current attachments. Neither retired scene objects
+// nor old targets should be held alive by the preparation code.
+export function createVariantManifest(renderer) {
+  let device, generations;
+  return function variantsFor(generation, layout) {
+    const current = renderer.backend?.device ?? renderer;
+    if (current !== device) {
+      device = current;
+      generations = new WeakMap();
+    }
+    let entry = generations.get(generation);
+    if (!entry || entry.layout !== layout) {
+      const ready = new Set();
+      entry = { layout, ready };
+      generations.set(generation, entry);
+    }
+    // Record the key only after successful submission. A late completion
+    // can only write to its old set, never the next generation's set.
+    return entry.ready;
+  };
+}
+
 // Prime the screen (null) or a real offscreen layout without paying for a full-screen pass.
 // The callback must submit synchronously and must not explicitly clear.
 export function submitProbe(renderer, target, draw) {

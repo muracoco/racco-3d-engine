@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createVariantManifest } from "racco-3d-engine/precompile";
 import { createPassPlan } from "racco-3d-engine/webgpu/pass-plan";
 import { attachPassTrace, createFrameTrace } from "racco-3d-engine/webgpu/trace";
 
@@ -55,4 +56,23 @@ test("only disjoint, compatible transient views may share a borrowed target", ()
   assert.throws(() => createPassPlan({ a: first, b: second }, [...steps, consume]), /Unsafe alias/);
   assert.throws(() => createPassPlan({ a: first, b: second }, [consume, ...steps]), /uninitialized/);
   assert.throws(() => createPassPlan({ a: first, b: second }, [steps[0], { ...steps[1], reads: ["a"] }]), /Unsafe alias/);
+});
+
+test("a submitted layout belongs only to its scene generation and GPU device", () => {
+  const renderer = { backend: { device: {} } };
+  const variantsFor = createVariantManifest(renderer);
+  const first = {}, next = {};
+  const active = variantsFor(first, 1);
+  active.add("reflection");
+  assert.equal(variantsFor(first, 1), active);
+  assert.equal(variantsFor(first, 1).has("eye"), false);
+  assert.equal(variantsFor(next, 1).has("reflection"), false);
+  const resized = variantsFor(first, 2);
+  assert.equal(resized.size, 0);
+  resized.add("eye");
+  renderer.backend.device = {};
+  const restored = variantsFor(first, 2);
+  resized.add("late");
+  assert.equal(restored.size, 0);
+  assert.equal(variantsFor(first, 1).size, 0);
 });

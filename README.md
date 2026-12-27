@@ -385,6 +385,14 @@ Open `/?demo=pipeline`. Import `precompileScene` from
 Classic WebGL uses cancellable parallel-compile polling. Native compilation
 finishes before a superseded result is discarded.
 
+If a regular scene pass already submits its inactive geometry, use
+`const variantsFor = createVariantManifest(renderer)` from `/precompile`.
+Get `const ready = variantsFor(sceneOwner, layoutRevision)` before the pass.
+Include dormant draws when `!ready.has(passName)`, then call `ready.add(passName)`
+only on success. Change the owner object on a rebuild and the revision on
+a target layout change. A different GPU device starts empty. This records
+submission only. Use `waitForPresentation` for the presentation boundary.
+
 For WebGPU first-frame passes, `await compileTargets(renderer, passes, { signal, current })`
 from the same entry point before drawing. Each pass supplies `{ name, scene, camera, target, mrt }`.
 Use the actual objects and attachments, including `target: null` for the screen.
