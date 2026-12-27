@@ -60,6 +60,24 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
     grid.commit(camera, camera.projectionMatrix, camera.position, true);
   }
   grid.reset();
+  const still = revision => grid.begin(camera, camera.projectionMatrix, false, new T.Vector3(), revision);
+  assert.equal(still(1),true);
+  grid.draw(renderer);
+  grid.commit(camera, camera.projectionMatrix, camera.position, false);
+  assert.equal(still(1),false);
+  camera.matrixWorld.elements[12] = 5;
+  assert.equal(still(1),true);
+  grid.draw(renderer);
+  camera.projectionMatrix.elements[8] += .01;
+  assert.equal(still(1),true);
+  grid.draw(renderer);
+  assert.equal(still(2),true);
+  grid.draw(renderer);
+  assert.equal(still(2),false);
+  grid.reset();
+  assert.equal(still(2),true);
+  grid.draw(renderer);
+  assert.equal(still(undefined),true);
   let released = 0;
   for (const texture of allocations) texture.addEventListener("dispose", () => released++);
   grid.dispose();

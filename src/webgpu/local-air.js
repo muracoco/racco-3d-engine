@@ -42,6 +42,15 @@ export function createLocalAir(T,N,air,{
   const {extinction,scatter,columnAt,illumination}=air.clear;
   const scatteringPhase=phase??(()=>float(1));
   let index=0,ready=false;
+  const fixedProjection = new T.Matrix4();
+  let requested, committed;
+  // Cache only completed static submissions. The caller supplies a revision
+  // covering all lighting, field and animation inputs. Omit it for dynamic
+  // media. A reprojection or its last live history must never be reused.
+  function remember() {
+    committed = requested;
+    requested = undefined;
+  }
   function kernel(write){
     return owner.own(N.Fn(()=>{
       const id=int(N.instanceIndex), xy=N.ivec2(id.mod(int(width)),id.div(int(width)));
@@ -152,12 +161,18 @@ export function createLocalAir(T,N,air,{
       const errors=await Promise.all([validation,memory]);
       return !errors.some(Boolean);
     },
-    begin(camera,projection,continuous,advection){
+    begin(camera,projection,continuous,advection,revision){
+      requested = revision !== undefined && !continuous && advection.lengthSq() === 0 ? revision : undefined;
+      if (requested !== undefined && requested === committed && !ready &&
+          rotation.value.equals(camera.matrixWorld) && fixedProjection.equals(projection)) return false;
+      committed = undefined;
+      if (requested !== undefined) fixedProjection.copy(projection);
       inverse.value.copy(projection).invert();rotation.value.copy(camera.matrixWorld);
       valid.value=ready&&continuous?1:0;
       drift.value.copy(advection);
+      return true;
     },
-    draw(renderer){renderer.compute(kernels[index]);},
+    draw(renderer){renderer.compute(kernels[index]); remember();},
     commit(camera,projection,eye,save){
       ready=save;
       if(!save)return;
@@ -165,10 +180,11 @@ export function createLocalAir(T,N,air,{
       previousEye.value.copy(eye);
       if(history)index=1-index;
     },
-    reset(){ready=false;valid.value=0;},
+    reset(){ready=false;valid.value=0;requested=committed=undefined;},
     warm(renderer){
       valid.value=0;ready=false;
       for(const k of kernels) renderer.compute(k);
+      remember();
     },
     dispose:owner.dispose
   };
