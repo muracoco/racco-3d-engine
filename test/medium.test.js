@@ -9,6 +9,7 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   const medium = createHomogeneousMedium(N, {
     eye: N.uniform(new T.Vector3()), irradiance: N.vec3(1), ambient: N.vec3(.1),
     extinction: N.vec3(.04,.02,.01), scatter: N.vec3(.005),
+    verticalDensity: { bottom: -3, top: 7, lower: 1.1, upper: .65 },
     phase: ray => ray.y.mul(.2).add(.3)
   });
   const grid = createLocalAir(T, N, medium, {

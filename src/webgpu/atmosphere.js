@@ -139,19 +139,39 @@ export function segment(N, extinction, scattering, radiance, metres) {
   return { S: radiance.mul(scattering.max(0).min(sigma)).mul(weight), T };
 }
 
+// Optional density band between two world heights, constant beyond either
+// end. Integrate the clipped linear ramp analytically. The trapezoid includes
+// both constant tails, so concatenated intervals conserve optical depth.
+// Avoid cancellation at grazing angles (including a horizontal ray).
+function verticalColumn(eye, { bottom, top, lower, upper }) {
+  if (![bottom, top, lower, upper].every(Number.isFinite) ||
+      !(top > bottom) || lower < 0 || upper < 0) throw RangeError('Invalid density profile');
+  const scale = 1 / (top - bottom), origin = eye.y.sub(bottom).mul(scale);
+  return (ray, metres) => {
+    const span = ray.y.mul(metres).mul(scale);
+    const end = origin.add(span);
+    const high = origin.max(end);
+    const a = origin.min(end).clamp(), b = high.clamp();
+    const mean = a.add(b.sub(a).mul(high.sub(a.add(b).mul(.5))).div(span.abs().max(1e-6)));
+    return mean.clamp().mul(upper - lower).add(lower).mul(metres);
+  };
+}
+
 // A uniform host medium, e.g. water in a flooded space. Coefficients
 // are spectral, in inverse metres. Leave the phase and the light palette
 // to the caller. Both the analytic path and local grid use the same law.
 export function createHomogeneousMedium(N, {
-  eye, irradiance, ambient, extinction, scatter, phase = () => N.float(1)
+  eye, irradiance, ambient, extinction, scatter, phase = () => N.float(1), verticalDensity
 }) {
   const sigma = extinction.max(0), scattering = scatter.max(0).min(sigma);
   const illumination = ray => ({ ambient, direct: irradiance.mul(phase(ray)) });
-  const clear = { extinction:sigma, scatter:scattering, columnAt:(_,d) => d, illumination };
+  const columnAt = verticalDensity ? verticalColumn(eye, verticalDensity) : (_,d) => d;
+  const clear = { extinction:sigma, scatter:scattering, columnAt, illumination };
   function airAt(delta) {
     const length = delta.length();
-    const light = illumination(delta.div(length.max(.00001)));
-    return segment(N, sigma, scattering, light.ambient.add(light.direct), length);
+    const dir = delta.div(length.max(.00001));
+    const light = illumination(dir);
+    return segment(N, sigma, scattering, light.ambient.add(light.direct), columnAt(dir, length));
   }
   return { eye, irradiance, clear, airAt };
 }
