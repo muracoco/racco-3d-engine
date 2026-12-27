@@ -4,21 +4,23 @@
 const passLimit = 48;
 function row() {
   return { id: 0, names: Array(passLimit), times: new Float64Array(passLimit),
+    draws: new Uint32Array(passLimit),
     materials: new Int32Array(8), events: Array(8) };
 }
 function copy(dst, src) {
-  const { names, times, materials, events } = dst;
-  Object.assign(dst, src, { names, times, materials, events });
+  const { names, times, draws, materials, events } = dst;
+  Object.assign(dst, src, { names, times, draws, materials, events });
+  draws.set(src.draws);
   times.set(src.times);
   materials.set(src.materials);
   for (let i = 0; i < src.count; i++) names[i] = src.names[i];
   for (let i = 0; i < src.eventCount; i++) events[i] = src.events[i];
 }
 function snapshot(r) {
-  const { names, times, materials, events, count, eventCount, ...values } = r;
+  const { names, times, draws, materials, events, count, eventCount, ...values } = r;
   return { ...values, events: events.slice(0, eventCount),
     materials: Array.from(materials.subarray(0, r.materialCount)),
-    passes: names.slice(0, count).map((name, i) => ({ name, ms: Number.isFinite(times[i]) ? times[i] : null })) };
+    passes: names.slice(0, count).map((name, i) => ({ name, draws: draws[i], ms: Number.isFinite(times[i]) ? times[i] : null })) };
 }
 // Keep createFrameTrace for existing consumers of /webgpu/trace.
 export { createFrameTrace as createPresentationTrace };
@@ -66,6 +68,7 @@ export function createFrameTrace() {
       current.count = current.materialCount = current.pipelines = current.eventCount = 0;
       current.lastEvent = event;
       current.times.fill(NaN);
+      current.draws.fill(0);
       return current;
     },
     interval(ms) {
@@ -112,7 +115,7 @@ export function attachPassTrace(backend, trace, reportQueue) {
   const device = backend.device;
   const supported = device.features.has('timestamp-query') && typeof backend.initTimestampQuery === 'function';
   const undo = [], slots = [];
-  let active, label, slot, frame = 0, closed = false;
+  let active, label, slot, drawPass = -1, frame = 0, closed = false;
   function hook(key, wrap) {
     const original = backend[key];
     if (typeof original !== 'function') return;
@@ -135,7 +138,9 @@ export function attachPassTrace(backend, trace, reportQueue) {
       read: device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) });
   }
   function stamp(name) {
-    if (!active || active.count >= passLimit) return;
+    drawPass = -1;
+    if (!active) return;
+    if (active.count >= passLimit) { trace.drop(); return; }
     const i = active.count++;
     active.names[i] = name;
     if (!slot) return;
@@ -145,18 +150,31 @@ export function attachPassTrace(backend, trace, reportQueue) {
   }
   hook('initTimestampQuery', original => function (context, descriptor) {
     original.call(this, context, descriptor);
-    if (!active || descriptor.timestampWrites) return;
+    if (!active) return;
+    // An external query already owns this pass. Do not replace its
+    // timestamp writes or attribute subsequent draws to the previous pass.
+    if (descriptor.timestampWrites) { drawPass = -1; return; }
+    const count = active.count;
     const writes = stamp(context.camera?.isOrthographicCamera && label === 'scene' ? 'shadow' : label);
     if (writes) descriptor.timestampWrites = writes;
+    if (active.count > count) drawPass = count;
   });
   const seen = new WeakSet();
   hook('draw', original => function (object, info) {
+    // GPU duration is null on devices without timestamp-query. Keep the
+    // actual draw count, including the zero-call case of culled objects.
+    const pass = drawPass;
+    const before = info?.render?.drawCalls;
     const material = object.material;
     if (material && !seen.has(material)) {
       seen.add(material);
       trace.material(material.id);
     }
-    return original.apply(this, arguments);
+    const result = original.apply(this, arguments);
+    if (active && pass >= 0 && Number.isFinite(before)) {
+      active.draws[pass] += Math.max(0, info.render.drawCalls - before);
+    }
+    return result;
   });
   for (const key of ['createRenderPipeline', 'createComputePipeline']) {
     hook(key, original => function (...args) {
@@ -182,6 +200,7 @@ export function attachPassTrace(backend, trace, reportQueue) {
     begin() {
       frame++;
       for (const s of slots) if (s.ready && frame - s.frame >= 2) readback(s);
+      drawPass = -1;
       label = 'scene';
       active = trace.current;
       slot = slots.find(s => !s.busy);

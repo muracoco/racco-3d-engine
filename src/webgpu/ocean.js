@@ -35,7 +35,7 @@ export function checkOceanLimits(device) {
 }
 
 export function createSpectralOcean(THREE, renderer, {
-  domains, spectrum, spatialScale, heightLimits, stats = {}
+  domains, spectrum, spatialScale, heightLimits, stats = {}, stamp
 }) {
   if (domains.length !== bands || heightLimits.length !== bands ||
       !Number.isFinite(spatialScale) || spatialScale <= 0) throw Error("Invalid spectral bands");
@@ -135,7 +135,10 @@ export function createSpectralOcean(THREE, renderer, {
     }
     function update(time, rate, amplitude) {
       const encoder = device.createCommandEncoder({ label: "NAGI ocean" });
-      const pass = encoder.beginComputePass();
+      // Raw kernels bypass Three's render/compute hooks. Attach the same
+      // optional frame query, without creating a timer or synchronizing.
+      const timestampWrites = stamp?.("spectrum");
+      const pass = encoder.beginComputePass(timestampWrites ? { timestampWrites } : undefined);
       frames.update(time, rate, fft, pass);
       for (const band of cascades) {
         band.constants[0] = frames.alpha;
