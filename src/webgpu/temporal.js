@@ -2,6 +2,43 @@
 // frame rotation here. The caller owns both histories and the jitter.
 import { depthHistory } from "./optics.js";
 
+// One decision for reprojection, motion vectors and optical history. Begin
+// before submitting the graph. Only a completed submission is a predecessor.
+// A skipped commit (failed submission) cannot leak a half-written sample.
+export function createTemporalSequence(maxGap = .1) {
+  if (!Number.isFinite(maxGap) || maxGap <= 0) throw new RangeError("Expected a positive history interval");
+  let revision = 0, last = 0, key, pending = false, valid = false, delta = 0;
+  function reset() {
+    if (pending || valid) revision++;
+    pending = valid = false;
+    delta = 0;
+    key = undefined;
+  }
+  return {
+    get revision() { return revision; },
+    get valid() { return valid; },
+    get delta() { return delta; },
+    begin(now, scope, active = true) {
+      if (pending) reset();
+      const elapsed = now - last;
+      const running = active && Number.isFinite(now);
+      const reuse = running && valid && key === scope && elapsed >= 0 && elapsed <= maxGap;
+      if (!reuse) reset();
+      delta = reuse ? elapsed : 0;
+      valid = false;
+      pending = running;
+      last = now;
+      key = running ? scope : undefined;
+      return reuse;
+    },
+    commit() {
+      valid = pending;
+      pending = false;
+    },
+    reset,
+  };
+}
+
 // Separable Catmull-Rom. Merge the two positive central weights on each
 // axis into a single bilinear sample. Never convolve the history depth.
 function cubic(N, image, coord, size) {

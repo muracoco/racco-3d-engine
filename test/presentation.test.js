@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createTemporalSequence } from "racco-3d-engine/webgpu/temporal";
 import assert from "node:assert/strict";
 import { createVariantManifest } from "racco-3d-engine/precompile";
 import { createPassPlan } from "racco-3d-engine/webgpu/pass-plan";
@@ -75,4 +76,36 @@ test("a submitted layout belongs only to its scene generation and GPU device", (
   resized.add("late");
   assert.equal(restored.size, 0);
   assert.equal(variantsFor(first, 1).size, 0);
+});
+
+test("history is local to consecutive successful submissions of one view", () => {
+  const seq = createTemporalSequence();
+  const first = {}, second = {};
+  function frame(t, scope = first, active = true) {
+    const result = seq.begin(t, scope, active);
+    assert.equal(seq.valid, false);
+    seq.commit();
+    return result;
+  }
+  assert.equal(frame(0), false);
+  assert.equal(frame(.016), true);
+  assert.equal(seq.delta, .016);
+  assert.equal(frame(.14), false);
+  assert.equal(seq.delta, 0);
+  assert.equal(frame(.07), false);
+  assert.equal(frame(.08, second), false);
+  assert.equal(frame(.09, second), true);
+  assert.equal(frame(.1, second, false), false);
+  const stopped = seq.revision;
+  assert.equal(frame(.11, second, false), false);
+  assert.equal(seq.revision, stopped);
+  assert.equal(frame(.12, second), false);
+  assert.equal(seq.begin(.13, second), true);
+  assert.equal(frame(.14, second), false, "failed pass must break continuity");
+  assert.equal(frame(.15, second), true);
+  seq.reset();
+  assert.equal(frame(.16, second), false, "resize or device change");
+  assert.equal(frame(Infinity, second), false);
+  assert.equal(frame(.17, second), false);
+  assert.throws(() => createTemporalSequence(0), RangeError);
 });

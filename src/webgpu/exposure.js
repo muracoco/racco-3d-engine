@@ -43,7 +43,10 @@ export function createExposure(T,N,source,{
     });
     const target=sum.div(hi.sub(lo)).negate().exp2().mul(key).clamp(minGain,maxGain);
     const tau=target.lessThan(state).select(N.float(brightSeconds),N.float(darkSeconds));
-    state.assign(N.mix(state,target,dt.negate().div(tau).exp().oneMinus()));
+    // A cut must also reset the stored gain. Hiding it only in the
+    // presentation pass brings the old scene back on the following frame.
+    const next=N.mix(state,target,dt.negate().div(tau).exp().oneMinus());
+    state.assign(dt.lessThan(0).select(N.float(1),next));
   })().compute(1,[1]).setName('Exposure / trimmed mean'));
   return {
     gain:N.storage(gain,'float',1).toReadOnly().element(0),
@@ -51,8 +54,8 @@ export function createExposure(T,N,source,{
       dimensions.value.set(source.image.width,source.image.height);
       renderer.compute(collect);
     },
-    adapt(renderer,seconds){
-      dt.value=Math.max(0,Math.min(.1,seconds));
+    adapt(renderer,seconds,restart=false){
+      dt.value=restart?-1:Math.max(0,Math.min(.1,seconds));
       renderer.compute(reduce);
     },
     dispose:owner.dispose

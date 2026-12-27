@@ -393,6 +393,15 @@ only on success. Change the owner object on a rebuild and the revision on
 a target layout change. A different GPU device starts empty. This records
 submission only. Use `waitForPresentation` for the presentation boundary.
 
+For a covered scene replacement on the same r188 WebGPU renderer, take
+`const lease = renderer.racco?.beginHandoff?.()` before dropping old meshes.
+Call `lease?.dispose()` after the replacement's first submission, including
+failure, or give it to `createMaterialHandoff().retire` with the outgoing
+resources. It borrows compiled vertex, fragment and render pipelines across
+one handoff. Geometry, bindings and textures still follow their owners. It
+does not pin compute pipelines. Starting another handoff or disposing the
+renderer also releases the lease. Other backends may return no lease.
+
 For WebGPU first-frame passes, `await compileTargets(renderer, passes, { signal, current })`
 from the same entry point before drawing. Each pass supplies `{ name, scene, camera, target, mrt }`.
 Use the actual objects and attachments, including `target: null` for the screen.
@@ -560,6 +569,16 @@ returns null. Call `shot?.stop()` to end a flight early. Pass
 `clearance: true` for first-person shots or set `clearance: {start: 1.6, end: 3.6}`.
 The fade uses the smaller distance from origin and eye. Supply `reducedMotion`
 to suppress secondary motion. The simulation retains all hit decisions.
+
+For applications that already simulate shots, create a `createPlasmaBatch`
+inside the renderer scope. Call the optional `batch.reserve(elements)`
+with the numeric `element` values of the known presets before compiling the
+opening view. Reserved emitters do not advance or make a visible shot. The
+application can submit the hidden paths and wakes with zero draw ranges
+under cover. On each logical shot's retirement, call `batch.release(record)`
+before discarding its record. Samples are cleared on reuse and the pool
+cannot grow beyond batch capacity. Each colour shares one path texture even
+when several rounds are visible. The batch retains no gameplay entities.
 
 | Import under `racco-3d-engine/fx/` | Entry and controls |
 | --- | --- |
@@ -819,6 +838,7 @@ For perspective cameras, `depthHistory(N, {current, previous, expectedDepth, dep
 
 Load these subpaths with `runtime.enable` in the scope owning the renderer. Both return TSL graphs, borrow all textures and add no render loop. The caller owns and disposes materials, history targets and scratch buffers.
 
+- `createTemporalSequence(maxGapSeconds = .1)` in `webgpu/temporal` serves one view. Use the boolean from `begin(seconds, scope, active)` for colour, motion vectors and optical history. Supply the same stable scope while the view is continuous. `delta` is zero after cuts, clock rollback or inactive frames. Call `commit()` only after successful submission. A failed frame breaks continuity. Call `reset()` on resize or camera cut and create a new sequence for a new device. To clear the GPU exposure state, call `meter.adapt(renderer, 0, true)` after collection on the first discontinuous frame. The existing two-argument call still adapts normally.
 - `webgpu/temporal` exports `hdrHistory(N, options)`. Supply the linear HDR texture node `source`, current sample UV `coord` including jitter correction, full pixel `size`, reconstructed `current` RGB, reprojected `previous` RGBA, axial `expectedDepth` and `depth`, and normalized nodes for `weight`, `speed` and `reactive`. Set weight to zero on invalid reprojection. Advance history and transforms together after a successful frame. Alpha magnitude is depth in metres. Negative values reject reactive history. Set `exposureRatio` only for pre-exposed inputs. The default compressed YCoCg filter uses nine neighbours. Choose `five` for a cross or `catmull` for cubic current reconstruction at graph creation.
 - `webgpu/occlusion` exports `receiverField(N,{history,size,focal,valid,mode,contact})` for a half-size linear RGBA target. Pass the previous history texture node, full pixel dimensions, positive perspective projection scales and a validity node. Choose `bands`, `gtao` or `material` (no indirect estimate). Pass `sample => sunContact(N,sample,light)` for optional rays using the unit direction toward the key in the history camera's view space.
 - Read it with `receiveField(N,{map,previousClip,normal,view})` using the borrowed texture, previous clip position, unit view-space normal and direction to the camera. Red is indirect loss. Green is lost key visibility. Combine each with the corresponding existing visibility using minimum transmittance. For short analytic casters use `segmentContact(N,point,light,a,b,radius)` with TSL nodes in a common metric frame. Keep emissive, local lights and transparent signals independent. Finish all receivers before reusing this target.
