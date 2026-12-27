@@ -21,6 +21,36 @@ export function nameInstanceMatrices(backend) {
   };
 }
 
+// Keep compiled WebGPU state only until the incoming scene's first draw.
+// Three r188 drops linked stages with the last RenderObject, even when its
+// geometry is retired separately from its material. Take one cache reference
+// per live render pipeline, never to the old object, texture or bind group.
+// Use the normal Pipelines.delete path to balance its three reference counts.
+export function retainRenderPipelines(renderer) {
+  const cache = renderer._pipelines;
+  if (!renderer.backend?.isWebGPUBackend || !(cache?.caches instanceof Map) ||
+      typeof cache.get !== "function" || typeof cache.delete !== "function") return null;
+  const leases = [];
+  for (const pipeline of cache.caches.values()) {
+    const { vertexProgram: vertex, fragmentProgram: fragment } = pipeline;
+    if (pipeline.isComputePipeline || !(pipeline.usedTimes > 0) ||
+        !(vertex?.usedTimes > 0 && fragment?.usedTimes > 0)) continue;
+    const key = {};
+    cache.get(key).pipeline = pipeline;
+    pipeline.usedTimes++;
+    vertex.usedTimes++;
+    fragment.usedTimes++;
+    leases.push(key);
+  }
+  return {
+    count: leases.length,
+    dispose() {
+      for (const key of leases) cache.delete(key);
+      leases.length = 0;
+    }
+  };
+}
+
 // In r181 the light's shared shadow material keeps a dispose listener for
 // every RenderObject. Disposing a geometry only clears its attribute cache,
 // so a retired caster can keep its entire former scene alive. Release just
@@ -152,8 +182,15 @@ export async function createWebGPURenderer(three, canvas, adapter, {
   }
   let disposed = false;
   const state = renderer.racco = { PMREMGenerator, lost: false, frame: null };
-  let releaseDraws, releaseDataTextures;
+  let releaseDraws, releaseDataTextures, handoff;
+  state.beginHandoff = () => {
+    handoff?.dispose();
+    handoff = retainRenderPipelines(renderer);
+    return handoff;
+  };
   function releaseResources() {
+    handoff?.dispose();
+    handoff = null;
     // Shared TSL nodes remember the last draw. Never detach another view.
     const exposure = three.TSL?.toneMappingExposure;
     if (exposure?.reference === renderer) exposure.reference = null;

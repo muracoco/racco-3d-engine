@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createWebGPURenderer } from "../src/webgpu/device.js";
+import Pipelines from "three/src/renderers/common/Pipelines.js";
+import { createWebGPURenderer, retainRenderPipelines } from "../src/webgpu/device.js";
 
 // Three r188 suppresses onDeviceLost when a host destroys the device.
 // A loss can arrive with no frame scheduled (title, freeze or pause).
@@ -40,4 +41,43 @@ test("external device destruction recovers once, owner disposal stays silent", a
   await next.device.lost;
   await Promise.resolve();
   assert.equal(failures.length, 1);
+});
+
+test("r188 keeps immutable stages across a handoff without retaining the outgoing draw", () => {
+  const retired = [];
+  const backend = { isWebGPUBackend: true, destroyPipeline(p) { retired.push(p.cacheKey); }, destroyProgram() {} };
+  const cache = new Pipelines(backend, null, { destroyProgram(s) { retired.push(s.code); } });
+  const renderer = { backend, _pipelines: cache };
+  const vertex = { stage:"vertex", code:"v", usedTimes:2 };
+  cache.programs.vertex.set(vertex.code, vertex);
+  function draw(key) {
+    const fragment = { stage:"fragment", code:key + "-f", usedTimes:1 };
+    cache.programs.fragment.set(fragment.code, fragment);
+    const pipeline = { cacheKey:key, usedTimes:1, vertexProgram:vertex, fragmentProgram:fragment };
+    cache.caches.set(key, pipeline);
+    const object = {};
+    cache.get(object).pipeline = pipeline;
+    return object;
+  }
+  const one = draw("wet"), two = draw("dry");
+  cache.caches.set("unrelated", { usedTimes:1, isComputePipeline:true });
+  const held = retainRenderPipelines(renderer);
+  assert.equal(held.count, 2);
+  cache.delete(one);
+  cache.delete(two);
+  assert.ok(!cache.has(one) && !cache.has(two));
+  assert.deepEqual(retired, []);
+  const next = {}, shared = cache.caches.get("wet");
+  cache.get(next).pipeline = shared;
+  shared.usedTimes++;
+  shared.vertexProgram.usedTimes++;
+  shared.fragmentProgram.usedTimes++;
+  held.dispose();
+  held.dispose();
+  assert.deepEqual(retired, ["dry","dry-f"]);
+  assert.equal(vertex.usedTimes, 1);
+  cache.delete(next);
+  assert.deepEqual(retired, ["dry","dry-f","wet","v","wet-f"]);
+  assert.deepEqual([...cache.caches.keys()], ["unrelated"]);
+  assert.equal(retainRenderPipelines({}), null);
 });
