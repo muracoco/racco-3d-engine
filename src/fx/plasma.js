@@ -263,8 +263,40 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
   const axis = new Vector3(),
     point = new Vector3();
   const paths = spectral.map(() => []),
+    templates = new Array(spectral.length),
     used = spectral.map(() => 0),
-    dust = new Map();
+    dust = new Map(),
+    waiting = new Map();
+  // Every copy in a family follows the same immutable centreline. Share its
+  // path texture, streams, material and phase. Only the pose is per projectile.
+  function instance(kind, index) {
+    const list = paths[kind];
+    if (list[index]) return list[index];
+    if (!templates[kind]) {
+      const template = templates[kind] = filament(kind, scene, quality);
+      list.push(template.object);
+    }
+    while (list.length <= index) {
+      const copy = list[0].clone(false);
+      scene.add(copy);
+      list.push(copy);
+    }
+    return list[index];
+  }
+  // Only applications that know the next encounter opt in. Unused emitters
+  // remain stopped until first emission, with the same phase as a cold start.
+  function reserve(elements) {
+    for (const kind of elements) {
+      if (!Number.isInteger(kind) || !paths[kind]) throw new RangeError("Unknown plasma element");
+      if (kind !== FIRE && kind !== GOLD && !paths[kind].length) {
+        instance(kind, 0).visible = false;
+      }
+      if (kind === STORM || kind === VOID || dust.has(kind) || waiting.has(kind)) continue;
+      const emitter = particles(kind, scene, quality);
+      emitter.object.visible = false;
+      waiting.set(kind, emitter);
+    }
+  }
   let previous = 0,
     dt = 0,
     still = false;
@@ -302,7 +334,7 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
     phases.setXYZW(i, kind, seed, (still ? 0.61 : 1) * (p.gain ?? 1), p.dark ? 0.72 : Number(!!hollow));
     axes.setXYZW(i, axis.x, axis.y, axis.z, stretch);
     if (still) {
-      record.wake = null;
+      wake.release(record);
       return;
     }
     if (p.trail !== false && !hollow && (speed > 0.01 || record.wake))
@@ -312,8 +344,7 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
     if (point.z > 1 || point.z < -1 || Math.abs(point.x) > 1.15 || Math.abs(point.y) > 1.15) return;
     if (kind !== FIRE && kind !== GOLD && used[kind] < 6) {
       const i = used[kind]++;
-      const effect = (paths[kind][i] ??= filament(kind, scene, quality));
-      const obj = effect.object;
+      const obj = instance(kind, i);
       obj.visible = true;
       obj.position.copy(pos);
       obj.scale.setScalar(radius);
@@ -322,13 +353,18 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
         seed + time * (beam ? 7 : 1.8),
         seed + time * (kind === BLADE ? 11 : 3),
       );
-      effect.update(dt);
+      if (i === 0) templates[kind].update(dt);
     }
     if (
       (kind === WATER || kind === FIRE || kind === GOLD || kind === BLADE) &&
       time >= (record.nextSpark ?? 0)
     ) {
-      if (!dust.has(kind)) dust.set(kind, particles(kind, scene, quality));
+      if (!dust.has(kind)) {
+        const emitter = waiting.get(kind) ?? particles(kind, scene, quality);
+        waiting.delete(kind);
+        emitter.object.visible = true;
+        dust.set(kind, emitter);
+      }
       const emitter = dust.get(kind);
       const first = record.nextSpark == null;
       for (let j = 0; j < (first ? 30 : 7); j++) {
@@ -348,12 +384,14 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
 
     wake.reset();
     used.fill(0);
-    for (const list of paths) for (const fx of list) fx.object.visible = false;
+    for (const list of paths) for (const obj of list) obj.visible = false;
     for (const fx of dust.values()) fx.object.visible = false;
   }
   return {
     scene,
     clock: layer.clock,
+    reserve,
+    release: wake.release,
     begin,
     add,
     reset,
@@ -367,7 +405,7 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
       wake.flush();
       for (const stream of layer.streams) updateInstancePrefix(stream, geometry.instanceCount);
     },
-    stats() {
+    stats(out = {}) {
       let calls = 0,
         triangles = 0;
       for (const child of scene.children)
@@ -378,11 +416,19 @@ export function createPlasmaBatch(root, capacity, camera, quality = "ultra") {
             ? (g.instanceCount * (g.index?.count ?? g.attributes.position.count)) / 3
             : g.drawRange.count / 3;
         }
-      return { calls, triangles, resources: scene.children.length * 2 };
+      out.calls = calls;
+      out.triangles = triangles;
+      out.resources = scene.children.length * 2;
+      return out;
     },
     dispose() {
-      for (const list of paths) for (const fx of list) fx.dispose();
+      for (const list of paths) {
+        for (let i = 1; i < list.length; i++) list[i].removeFromParent();
+        list.length = 0;
+      }
+      for (const template of templates) template?.dispose();
       for (const fx of dust.values()) fx.dispose();
+      for (const fx of waiting.values()) fx.dispose();
       wake.dispose();
       geometry.dispose();
       material.dispose();

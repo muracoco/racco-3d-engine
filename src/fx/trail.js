@@ -27,13 +27,21 @@ export function createWake(scene, capacity, clock, camera) {
   const positions = stream("position", 3),
     coords = stream("wakeUV", 3),
     colors = stream("wakeColor", 4);
-  const indices = [];
+  // Avoid growing a temporary JS array of six numbers per segment.
+  const Index = count >= 65536 ? Uint32Array : Uint16Array;
+  const indices = new Index(capacity * (rows - 1) * 6);
+  let cursor = 0;
   for (let i = 0; i < capacity; i++)
     for (let j = 0; j < rows - 1; j++) {
       const k = (i * rows + j) * 2;
-      indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      indices[cursor++] = k;
+      indices[cursor++] = k + 1;
+      indices[cursor++] = k + 2;
+      indices[cursor++] = k + 1;
+      indices[cursor++] = k + 3;
+      indices[cursor++] = k + 2;
     }
-  geometry.setIndex(indices);
+  geometry.setIndex(new BufferAttribute(indices, 1));
   const mat = new MeshBasicNodeMaterial({
     color: 0,
     transparent: true,
@@ -78,15 +86,30 @@ export function createWake(scene, capacity, clock, camera) {
     lastSide = new Vector3();
   // Interpolate only the render spine. Preserve the fixed history and its duration.
   const spine = Array.from({ length: rows }, () => new Vector3());
+  // A logical shot owns its samples until the caller retires that shot.
+  // Only recycle storage. Never retain velocity, a projectile or its owner.
+  const spare = [];
+  function release(record) {
+    const history = record.wake;
+    if (!history) return;
+    record.wake = null;
+    if (spare.length < capacity) spare.push(history);
+  }
+  function acquire(pos, time) {
+    const history = spare.pop() ?? {
+      points: Array.from({ length: steps }, () => new Vector3()),
+      last: new Vector3(),
+    };
+    for (const point of history.points) point.copy(pos);
+    history.last.copy(pos);
+    history.time = time;
+    history.next = time + interval;
+    return history;
+  }
   let used = 0;
   function add(record, pos, time, radius, tint) {
     if (used >= count) return;
-    const h = (record.wake ??= {
-      points: Array.from({ length: steps }, () => pos.clone()),
-      last: pos.clone(),
-      time,
-      next: time + interval,
-    });
+    const h = (record.wake ??= acquire(pos, time));
     const elapsed = time - h.time;
     if (elapsed < 0 || elapsed > 0.2 || h.last.distanceToSquared(pos) > 16) {
       for (const point of h.points) point.copy(pos);
@@ -126,7 +149,7 @@ export function createWake(scene, capacity, clock, camera) {
       if (side.lengthSq() < 1e-6) side.copy(lastSide);
       lastSide.copy(side.normalize());
       side.multiplyScalar(radius * (1.32 - 0.91 * age));
-      for (const sign of [-1, 1]) {
+      for (let sign = -1; sign <= 1; sign += 2) {
         positions.setXYZ(used, p.x + side.x * sign, p.y + side.y * sign, p.z + side.z * sign);
         coords.setXYZ(used, age, sign, record.seed);
         colors.setXYZW(used, tint.r, tint.g, tint.b, visibility);
@@ -140,6 +163,7 @@ export function createWake(scene, capacity, clock, camera) {
   }
   return {
     add,
+    release,
     reset,
     flush() {
       mesh.visible = used > 0;
@@ -147,6 +171,7 @@ export function createWake(scene, capacity, clock, camera) {
       for (const a of [positions, coords, colors]) updateInstancePrefix(a, used);
     },
     dispose() {
+      spare.length = 0;
       mesh.removeFromParent();
       geometry.dispose();
       mat.dispose();
