@@ -37,6 +37,34 @@ test("native passes preserve draw counts, event association and missing timestam
   assert.equal(backend.draw, draw);
 });
 
+test("draws resume on the parent render context after a nested shadow", () => {
+  const backend = {
+    device: { features: new Set() },
+    initTimestampQuery() {},
+    draw(object, info) { ++info.render.drawCalls; }
+  };
+  const info = { render: { drawCalls: 0 } };
+  const trace = createFrameTrace(), probe = attachPassTrace(backend, trace);
+  const eye = { camera: {} }, shadow = { camera: { isOrthographicCamera: true } };
+  trace.begin("playing");
+  probe.begin();
+  backend.initTimestampQuery(eye, {});
+  backend.draw({ context: eye }, info);
+  backend.initTimestampQuery(shadow, {});
+  backend.draw({ context: shadow }, info);
+  backend.draw({ context: eye }, info);
+  probe.pass("present");
+  backend.initTimestampQuery(eye, {});
+  backend.draw({ context: eye }, info);
+  probe.end();
+  trace.end();
+  const { frames } = trace.snapshot();
+  assert.deepEqual(frames[0].passes.map(p => [p.name, p.draws]), [
+    ["scene", 2], ["shadow", 1], ["present", 1]
+  ]);
+  probe.dispose();
+});
+
 test("only disjoint, compatible transient views may share a borrowed target", () => {
   let disposed = 0;
   const target = { dispose: () => disposed++ };

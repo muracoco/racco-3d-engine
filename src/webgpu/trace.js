@@ -115,6 +115,9 @@ export function attachPassTrace(backend, trace, reportQueue) {
   const device = backend.device;
   const supported = device.features.has('timestamp-query') && typeof backend.initTimestampQuery === 'function';
   const undo = [], slots = [];
+  // A light can record its shadow pass after the eye pass has begun.
+  // Three resumes the parent without issuing a second timestamp callback.
+  const contextPasses = new Map();
   let active, label, slot, drawPass = -1, frame = 0, closed = false;
   function hook(key, wrap) {
     const original = backend[key];
@@ -153,17 +156,18 @@ export function attachPassTrace(backend, trace, reportQueue) {
     if (!active) return;
     // An external query already owns this pass. Do not replace its
     // timestamp writes or attribute subsequent draws to the previous pass.
-    if (descriptor.timestampWrites) { drawPass = -1; return; }
+    if (descriptor.timestampWrites) { drawPass = -1; contextPasses.delete(context); return; }
     const count = active.count;
     const writes = stamp(context.camera?.isOrthographicCamera && label === 'scene' ? 'shadow' : label);
     if (writes) descriptor.timestampWrites = writes;
     if (active.count > count) drawPass = count;
+    contextPasses.set(context, drawPass);
   });
   const seen = new WeakSet();
   hook('draw', original => function (object, info) {
     // GPU duration is null on devices without timestamp-query. Keep the
     // actual draw count, including the zero-call case of culled objects.
-    const pass = drawPass;
+    const pass = object.context ? contextPasses.get(object.context) : drawPass;
     const before = info?.render?.drawCalls;
     const material = object.material;
     if (material && !seen.has(material)) {
@@ -209,6 +213,7 @@ export function attachPassTrace(backend, trace, reportQueue) {
     end() {
       const s = slot, r = active;
       slot = active = null;
+      contextPasses.clear();
       if (!s || !r?.count) return;
       const encoder = device.createCommandEncoder();
       encoder.resolveQuerySet(s.querySet, 0, r.count*2, s.buffer, 0);
@@ -219,6 +224,7 @@ export function attachPassTrace(backend, trace, reportQueue) {
     },
     dispose() {
       closed = true;
+      contextPasses.clear();
       for (const restore of undo.reverse()) restore();
       for (const s of slots) { s.querySet.destroy(); s.buffer.destroy(); s.read.destroy(); }
     }
