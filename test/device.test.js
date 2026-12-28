@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import NodeUniformsGroup from "three/src/renderers/common/nodes/NodeUniformsGroup.js";
 import Pipelines from "three/src/renderers/common/Pipelines.js";
 import { createWebGPURenderer, retainRenderPipelines } from "../src/webgpu/device.js";
 
@@ -80,4 +81,36 @@ test("r188 keeps immutable stages across a handoff without retaining the outgoin
   assert.deepEqual(retired, ["dry","dry-f","wet","v","wet-f"]);
   assert.deepEqual([...cache.caches.keys()], ["unrelated"]);
   assert.equal(retainRenderPipelines({}), null);
+});
+
+// Simulate r188's end-of-draw clear and reuse of per-uniform range objects.
+test("small node uniform gaps use one upload without changing the next draw", async () => {
+  const writes = [];
+  class WebGPURenderer {
+    constructor({ device }) {
+      this.backend = { isWebGPUBackend: true, device,
+        updateBinding(group) { writes.push(structuredClone(group.updateRanges)); } };
+    }
+    init() {}
+    setAnimationLoop() {}
+    dispose() {}
+  }
+  const device = { limits: {}, lost: new Promise(() => {}), addEventListener() {}, destroy() {} };
+  const renderer = await createWebGPURenderer({ WebGPURenderer }, {}, { requestDevice: async () => device });
+  const group = new NodeUniformsGroup("object");
+  const draw = offsets => {
+    offsets.forEach((offset, index) => group.addUniformUpdateRange({ index, offset, itemSize: 3 }));
+    renderer.backend.updateBinding(group);
+    group.clearUpdateRanges();
+  };
+  draw([4, 8, 20]);
+  draw([4]);
+  draw([4, 512]);
+  renderer.backend.updateBinding({ updateRanges: [{ start: 4, count: 3 }, { start: 8, count: 3 }] });
+  renderer.dispose();
+  assert.deepEqual(writes, [
+    [{ start: 4, count: 19 }], [{ start: 4, count: 3 }],
+    [{ start: 4, count: 3 }, { start: 512, count: 3 }],
+    [{ start: 4, count: 3 }, { start: 8, count: 3 }]
+  ]);
 });

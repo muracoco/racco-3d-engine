@@ -21,6 +21,29 @@ export function nameInstanceMatrices(backend) {
   };
 }
 
+// Three r188 issues a queue.writeBuffer for each disconnected dirty
+// range. NodeUniformsGroup keeps the complete, current CPU image, so a
+// small gap (e.g. vec3 padding or a constant matrix) is safe to include.
+// Never widen writes to a storage buffer or across submissions.
+function coalesceUniformWrites(backend) {
+  const update = backend.updateBinding;
+  if (typeof update !== "function") return;
+  backend.updateBinding = function (binding) {
+    const ranges = binding.updateRanges;
+    if (binding.isNodeUniformsGroup && ranges?.length > 1) {
+      const first = ranges[0], last = ranges[ranges.length - 1];
+      // r188 supplies sorted disjoint float ranges and clears them after
+      // this call. Limit any extra traffic to one KiB per group.
+      const count = last.start + last.count - first.start;
+      if (count <= 256) {
+        first.count = count;
+        ranges.length = 1;
+      }
+    }
+    return update.call(this, binding);
+  };
+}
+
 // Keep compiled WebGPU state only until the incoming scene's first draw.
 // Three r188 drops linked stages with the last RenderObject, even when its
 // geometry is retired separately from its material. Take one cache reference
@@ -208,6 +231,7 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     await renderer.init();
     if (!renderer.backend.isWebGPUBackend || renderer.backend.device !== device) throw new Error("not native WebGPU");
     nameInstanceMatrices(renderer.backend);
+    coalesceUniformWrites(renderer.backend);
     bindDrawBindings(renderer._bindings);
     releaseDataTextures = bindDataTextureLifetime(renderer);
     releaseDraws = bindShadowDrawLifetime(renderer._objects, drawOwner);

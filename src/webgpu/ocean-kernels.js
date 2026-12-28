@@ -24,27 +24,60 @@ fn rotate(a: vec4f, w: vec2f) -> vec4f {
   return vec4f(product(a.xy,w), product(a.zw,w));
 }
 var<workgroup> line: array<vec4f,256>;
-// Each lane owns the two inputs of the first butterfly and both
-// outputs of the last. Only the inner stages exchange data via line.
-struct Pair { lo: vec4f, hi: vec4f }
-fn inverseFFT(lane: u32, even: vec4f, odd: vec4f) -> Pair {
-  line[lane*2u] = even + odd;
-  line[lane*2u+1u] = even - odd;
-  for (var width = 2u; width < 128u; width *= 2u) {
-    workgroupBarrier();
-    let j = lane & (width - 1u);
-    let i = 2u * lane - j;
-    let phase = 3.14159265359 * f32(j) / f32(width);
-    let a = line[i];
-    let b = rotate(line[i + width], vec2f(cos(phase),sin(phase)));
-    line[i] = a + b;
-    line[i + width] = a - b;
-  }
+// Keep the original butterfly order and f32 arithmetic. Each lane
+// processes eight values, so stages 1-2, 3-5 and 6-8 can run in registers.
+// Each group owns one complete 256-point line; no subgroup size assumed.
+struct Quad { a: vec4f, b: vec4f, c: vec4f, d: vec4f }
+fn root(index: u32) -> vec2f {
+  let phase = 3.14159265359 * f32(index) / 128.;
+  return vec2f(cos(phase),sin(phase));
+}
+fn four(i: u32, width: u32, rootIndex: u32) -> Quad {
+  let a = line[i];
+  let w = root(rootIndex * 2u);
+  let b = rotate(line[i + width], w);
+  let c = line[i + 2u * width];
+  let d = rotate(line[i + 3u * width], w);
+  let lo = rotate(c + d, root(rootIndex));
+  let hi = rotate(c - d, root(rootIndex + 64u));
+  return Quad((a + b) + lo, (a - b) + hi, (a + b) - lo, (a - b) - hi);
+}
+struct Octet { x: Quad, y: Quad }
+// The two initial stages need only the identity and a quarter turn.
+fn first(a: vec4f, b: vec4f, c: vec4f, d: vec4f) -> Quad {
+  let lo = c + d;
+  let hi = rotate(c - d, vec2f(0.,1.));
+  return Quad((a+b)+lo, (a-b)+hi, (a+b)-lo, (a-b)-hi);
+}
+// Three consecutive stages. The two four-point halves and the final
+// combine use roots spaced at 4x, 2x and 1x the final phase.
+fn eight(i: u32, width: u32, phase: u32) -> Octet {
+  let x = four(i, width, 2u * phase);
+  let y = four(i + 4u*width, width, 2u * phase);
+  let a = rotate(y.a, root(phase));
+  let b = rotate(y.b, root(phase+32u));
+  let c = rotate(y.c, root(phase+64u));
+  let d = rotate(y.d, root(phase+96u));
+  return Octet(Quad(x.a+a, x.b+b, x.c+c, x.d+d), Quad(x.a-a, x.b-b, x.c-c, x.d-d));
+}
+fn storeFour(i: u32, stride: u32, q: Quad) {
+  line[i] = q.a;
+  line[i + stride] = q.b;
+  line[i + 2u*stride] = q.c;
+  line[i + 3u*stride] = q.d;
+}
+fn inverseFFT(lane: u32, x: Quad, y: Quad) -> Octet {
+  storeFour(8u*lane, 1u, x);
+  storeFour(8u*lane+4u, 1u, y);
   workgroupBarrier();
-  let phase = 3.14159265359 * f32(lane) / 128.;
-  let a = line[lane];
-  let b = rotate(line[lane+128u], vec2f(cos(phase),sin(phase)));
-  return Pair(a+b, a-b);
+  // Four lanes per 32-point block, each owns one residue modulo 4.
+  let j = lane & 3u;
+  let i = 8u*lane - 7u*j;
+  let q = eight(i, 4u, 8u*j);
+  storeFour(i, 4u, q.x);
+  storeFour(i+16u, 4u, q.y);
+  workgroupBarrier();
+  return eight(lane, 32u, lane);
 }
 `;
 
@@ -71,29 +104,48 @@ fn evolve(x: u32, row: u32) -> vec4f {
   return vec4f(h * (1. + seed.z/k), vec2f(h.y,-h.x) * seed.w/k);
 }
 
-@compute @workgroup_size(128)
+@compute @workgroup_size(32)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  // Reverse seven bits. The partner differs only in bit 7.
-  let x = reverseBits(lane) >> 25u;
-  let result = inverseFFT(lane, evolve(x, group.x), evolve(x + 128u, group.x));
+  // Reverse five bits. The three high bits select the other seven
+  // inputs in bit-reversed order. Consecutive lanes store adjacent x.
+  let x = reverseBits(lane) >> 27u;
+  let result = inverseFFT(lane, first(evolve(x, group.x), evolve(x+128u, group.x),
+    evolve(x+64u, group.x), evolve(x+192u, group.x)),
+    first(evolve(x+32u, group.x), evolve(x+160u, group.x),
+    evolve(x+96u, group.x), evolve(x+224u, group.x)));
   let base = group.x * 256u + lane;
-  rows[base] = packField(result.lo);
-  rows[base+128u] = packField(result.hi);
+  rows[base] = packField(result.x.a);
+  rows[base+32u] = packField(result.x.b);
+  rows[base+64u] = packField(result.x.c);
+  rows[base+96u] = packField(result.x.d);
+  rows[base+128u] = packField(result.y.a);
+  rows[base+160u] = packField(result.y.b);
+  rows[base+192u] = packField(result.y.c);
+  rows[base+224u] = packField(result.y.d);
 }`;
 
 export const vertical = complex + `
 @group(0) @binding(0) var<storage,read> rows: array<vec2u>;
 @group(0) @binding(1) var<storage,read_write> field: array<vec2u>;
-@compute @workgroup_size(128)
+@compute @workgroup_size(32)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
   let base = group.y * 65536u + group.x;
-  let y = reverseBits(lane) >> 25u;
-  let a = unpackField(rows[base + y * 256u]);
-  let b = unpackField(rows[base + (y + 128u) * 256u]);
-  let result = inverseFFT(lane, a, b);
+  // Every output in this lane has the same checkerboard sign.
+  let y = reverseBits(lane) >> 27u;
+  let index = base + y * 256u;
+  let result = inverseFFT(lane, first(unpackField(rows[index]), unpackField(rows[index + 128u*256u]),
+    unpackField(rows[index + 64u*256u]), unpackField(rows[index + 192u*256u])),
+    first(unpackField(rows[index + 32u*256u]), unpackField(rows[index + 160u*256u]),
+    unpackField(rows[index + 96u*256u]), unpackField(rows[index + 224u*256u])));
   let sign = select(-1.,1., ((lane+group.x) & 1u) == 0u);
-  field[base + lane * 256u] = packField(result.lo * sign);
-  field[base + (lane+128u) * 256u] = packField(result.hi * sign);
+  field[base+lane*256u] = packField(result.x.a * sign);
+  field[base+(lane+32u)*256u] = packField(result.x.b * sign);
+  field[base+(lane+64u)*256u] = packField(result.x.c * sign);
+  field[base+(lane+96u)*256u] = packField(result.x.d * sign);
+  field[base+(lane+128u)*256u] = packField(result.y.a * sign);
+  field[base+(lane+160u)*256u] = packField(result.y.b * sign);
+  field[base+(lane+192u)*256u] = packField(result.y.c * sign);
+  field[base+(lane+224u)*256u] = packField(result.y.d * sign);
 }`;
 
 export const interpolate = storage + `
@@ -127,4 +179,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let compression = clamp(1.-eigen,0.,1.)*smoothstep(0.,.2,dot(n.xz,vec2f(.540302306,.841470985)));
   textureStore(outputField,p,vec4f(d.yxz,0.));
   textureStore(normalFoam,p,vec4f(n*.5+.5,1.-compression));
+}`;
+
+// Match the linear sample at the centre of each destination texel in
+// Three's 2D mip pass. Each view exposes just one power-of-two level.
+export const downsample = `
+@group(0) @binding(0) var linearSampler: sampler;
+@group(0) @binding(1) var field: texture_2d<f32>;
+@group(0) @binding(2) var normalFoam: texture_2d<f32>;
+@group(0) @binding(3) var fieldMip: texture_storage_2d<rgba16float,write>;
+@group(0) @binding(4) var normalMip: texture_storage_2d<rgba16float,write>;
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(fieldMip);
+  if (any(id.xy >= size)) { return; }
+  let uv = (vec2f(id.xy) + .5) / vec2f(size);
+  textureStore(fieldMip, id.xy, textureSampleLevel(field, linearSampler, uv, 0.));
+  textureStore(normalMip, id.xy, textureSampleLevel(normalFoam, linearSampler, uv, 0.));
 }`;

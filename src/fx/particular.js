@@ -1,4 +1,4 @@
-import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
+import { StreamDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
   OctahedronGeometry, Quaternion, Vector3 } from "three/webgpu";
 import { attribute, cos, dot, positionGeometry, sin, uniform, varying, vec3 } from "three/tsl";
 import { updateInstancePrefix } from "../instance-updates.js";
@@ -29,8 +29,10 @@ export function createParticular(options = {}) {
   ctrl.velocity = vector(options.velocity ?? [0, 0, 0]);
   ctrl.turbulence = uniform(strength);
   const geometry = new InstancedBufferGeometry().copy(new OctahedronGeometry(1));
+  // Rely on updateInstancePrefix: DynamicDrawUsage also uploads unchanged
+  // streams on every WebGPU pass, even with zero instances.
   const streams = ["fxOrigin", "fxMotion", "fxBirth"].map(name => {
-    const attr = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(DynamicDrawUsage);
+    const attr = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(StreamDrawUsage);
     geometry.setAttribute(name, attr);
     return attr;
   });

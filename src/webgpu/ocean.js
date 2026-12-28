@@ -1,15 +1,15 @@
 // NAGI 16c552b (MIT). This WGSL layout has three 256² bands. The
 // caller owns the spectrum, scale and display policy, including foam.
 import frequencyKernel from "./frequency-kernel.js";
-import { horizontal, vertical, interpolate } from "./ocean-kernels.js";
+import { horizontal, vertical, interpolate, downsample } from "./ocean-kernels.js";
 import { createSpectralFrames, spectralPairs } from "./spectral-frames.js";
 
 const N = 256, bands = 3, rows = N * bands, count = N * rows;
 const cache = new WeakMap();
 
 function pipelineDescriptors(device) {
-  return [frequencyKernel, horizontal, vertical, interpolate].map((code, i) => {
-    const label = "NAGI " + ["dispersion", "rows", "columns", "surface"][i];
+  return [frequencyKernel, horizontal, vertical, interpolate, downsample].map((code, i) => {
+    const label = "NAGI " + ["dispersion", "rows", "columns", "surface", "mips"][i];
     const shader = device.createShaderModule({ label, code });
     return { label, layout: "auto", compute: { module: shader, entryPoint: "main" } };
   });
@@ -29,8 +29,8 @@ function kernels(device) {
 export function checkOceanLimits(device) {
   const limits = device.limits;
   if (limits.maxStorageBufferBindingSize < count * 16 ||
-      limits.maxComputeWorkgroupStorageSize < N * 16 || limits.maxComputeInvocationsPerWorkgroup < 128 ||
-      limits.maxComputeWorkgroupSizeX < 128 || limits.maxStorageTexturesPerShaderStage < 2 ||
+      limits.maxComputeWorkgroupStorageSize < N * 16 || limits.maxComputeInvocationsPerWorkgroup < 64 ||
+      limits.maxComputeWorkgroupSizeX < 64 || limits.maxStorageTexturesPerShaderStage < 2 ||
       limits.maxComputeWorkgroupsPerDimension < count / 64) throw Error("Unsupported FFT limits");
 }
 
@@ -43,7 +43,7 @@ export function createSpectralOcean(THREE, renderer, {
   checkOceanLimits(device);
   const start = performance.now();
   const buffers = [], textures = [];
-  const [expand, evolve, transform, blend] = kernels(device);
+  const [expand, evolve, transform, blend, reduce] = kernels(device);
   let bytes = 0;
   function allocate(label, size, usage, initial) {
     const buffer = device.createBuffer({ label: "NAGI " + label, size, usage });
@@ -119,6 +119,24 @@ export function createSpectralOcean(THREE, renderer, {
       const pairs = spectralPairs.map(([a, b]) => group(blend, [snapshots[a], snapshots[b], ...output.textures, params]));
       return { domain, output, pairs, params, constants };
     });
+    // Keep just two writable textures per dispatch, as in the blend kernel.
+    // A dispatch is a WebGPU usage scope: each pair reads the previous level
+    // and writes a disjoint one without ending the pass or submitting again.
+    const sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+    const layout = reduce.getBindGroupLayout(0);
+    const mips = [];
+    const views = level => textures.map(texture =>
+      backend.get(texture).texture.createView({ baseMipLevel: level, mipLevelCount: 1 }));
+    let source = views(0);
+    for (let level = 1, size = N / 2; size >= 1; ++level, size /= 2) {
+      const target = views(level);
+      for (let i = 0; i < textures.length; i += 2) {
+        const entries = [sampler, source[i], source[i + 1], target[i], target[i + 1]]
+          .map((resource, binding) => ({ binding, resource }));
+        mips.push({ group: device.createBindGroup({ layout, entries }), groups: Math.ceil(size / 8) });
+      }
+      source = target;
+    }
     Object.assign(stats, { backend: "webgpu", status: "ready", bytes, preparationMs: performance.now() - start,
       transforms: 0, updates: 0, used: 0, uploads: 2, readbacks: 0 });
     const clockValues = new Float32Array(2);
@@ -146,8 +164,12 @@ export function createSpectralOcean(THREE, renderer, {
         device.queue.writeBuffer(band.params, 0, band.constants);
         dispatch(pass, blend, band.pairs[frames.pair], N / 8, N / 8);
       }
+      pass.setPipeline(reduce);
+      for (const mip of mips) {
+        pass.setBindGroup(0, mip.group);
+        pass.dispatchWorkgroups(mip.groups, mip.groups);
+      }
       pass.end();
-      for (const texture of textures) backend.textureUtils.generateMipmaps(texture, encoder);
       device.queue.submit([encoder.finish()]);
       ++stats.updates;
       ++stats.used;
