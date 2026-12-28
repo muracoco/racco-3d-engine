@@ -1,5 +1,5 @@
 import { Color, Matrix4, Vector3 } from "three/webgpu";
-import { Fn, Loop, dot, float, mix, sin, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, Loop, dot, float, mix, sin, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import { budget, controls } from "./base.js";
 import { optical } from "./optics.js";
 
@@ -54,24 +54,28 @@ export function createLux(options = {}) {
       }
       const stride = exit.sub(entry).max(0).div(steps).toVar();
       const scatter = float(0).toVar();
-      Loop(steps, ({ i }) => {
-        const z = entry.add(stride.mul(float(i).add(.5)));
-        const offset = ray.mul(z).sub(center);
-        const d = offset.length().max(.0001);
-        const radial = d.div(radius).clamp();
-        const extinction = radial.oneMinus().pow(params.falloff);
-        const edge = params.feather.clamp(.001, 1);
-        const facing = dot(offset.div(d), ray).abs().max(.001).pow(edge);
-        let density = extinction.mul(mix(facing, 1, .65));
-        if (light.isSpotLight) {
-          const alignment = dot(offset.div(d), axis);
-          density = density.mul(alignment.smoothstep(cutoff, cutoff.add(cutoff.oneMinus().mul(edge))));
-        } else density = density.mul(radial.smoothstep(edge.oneMinus(), 1).oneMinus());
-        const p = offset.mul(frequency);
-        const phase = params.time.mul(speed);
-        const fog = sin(p.x.add(sin(p.y.add(phase)))).mul(sin(p.z.sub(phase))).mul(params.noise).add(1);
-        const fade = wall.sub(z).smoothstep(0, Math.max(.001, depthFade));
-        scatter.addAssign(density.mul(fog.max(0)).mul(fade));
+      // Depth and derivatives are resolved above the branch. Only march
+      // rays with a nonempty lit segment in front of opaque geometry.
+      If(stride.greaterThan(0).and(dot(tint, tint).greaterThan(0)).and(params.intensity.notEqual(0)), () => {
+        Loop(steps, ({ i }) => {
+          const z = entry.add(stride.mul(float(i).add(.5)));
+          const offset = ray.mul(z).sub(center);
+          const d = offset.length().max(.0001);
+          const radial = d.div(radius).clamp();
+          const extinction = radial.oneMinus().pow(params.falloff);
+          const edge = params.feather.clamp(.001, 1);
+          const facing = dot(offset.div(d), ray).abs().max(.001).pow(edge);
+          let density = extinction.mul(mix(facing, 1, .65));
+          if (light.isSpotLight) {
+            const alignment = dot(offset.div(d), axis);
+            density = density.mul(alignment.smoothstep(cutoff, cutoff.add(cutoff.oneMinus().mul(edge))));
+          } else density = density.mul(radial.smoothstep(edge.oneMinus(), 1).oneMinus());
+          const p = offset.mul(frequency);
+          const phase = params.time.mul(speed);
+          const fog = sin(p.x.add(sin(p.y.add(phase)))).mul(sin(p.z.sub(phase))).mul(params.noise).add(1);
+          const fade = wall.sub(z).smoothstep(0, Math.max(.001, depthFade));
+          scatter.addAssign(density.mul(fog.max(0)).mul(fade));
+        });
       });
       return scatter.mul(stride).div(radius).mul(tint).mul(params.intensity);
     })();

@@ -1,5 +1,5 @@
 import { Vector2, Vector3 } from "three/webgpu";
-import { Fn, Loop, interleavedGradientNoise, screenCoordinate, float, luminance, sin, uniform, uv } from "three/tsl";
+import { Fn, If, Loop, interleavedGradientNoise, screenCoordinate, float, luminance, sin, uniform, uv } from "three/tsl";
 import { budget, controls, gradient } from "./base.js";
 import { bright, optical } from "./optics.js";
 
@@ -34,13 +34,17 @@ export function createShine(options = {}) {
     const extent = params.length.clamp();
     // Stratify the ray samples so a small highlight doesn't repeat as a row of disks.
     const jitter = interleavedGradientNoise(screenCoordinate.xy).toVar();
-    Loop(taps, ({ i }) => {
-      const t = float(i).add(jitter).div(taps);
-      const sample = uv().add(ray.mul(extent).mul(t));
-      const value = luminance(bright(input.sample(sample).rgb, params.threshold));
-      const edge = sample.sub(.5).abs();
-      const inside = edge.x.max(edge.y).lessThan(.5);
-      sum.addAssign(inside.select(value.mul(t.mul(-.65).add(1)), 0));
+    // Source visibility and intensity are uniform across the draw. Keep
+    // texture derivatives uniform and skip the ray walk for unlit flashes.
+    If(visible.greaterThan(0).and(params.intensity.notEqual(0)), () => {
+      Loop(taps, ({ i }) => {
+        const t = float(i).add(jitter).div(taps);
+        const sample = uv().add(ray.mul(extent).mul(t));
+        const value = luminance(bright(input.sample(sample).rgb, params.threshold));
+        const edge = sample.sub(.5).abs();
+        const inside = edge.x.max(edge.y).lessThan(.5);
+        sum.addAssign(inside.select(value.mul(t.mul(-.65).add(1)), 0));
+      });
     });
     const strength = sum.div(taps).mul(params.intensity).mul(visible).mul(haze.mul(params.shimmer).add(1));
     return gradient(colors, strength).mul(strength);
