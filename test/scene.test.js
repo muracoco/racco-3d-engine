@@ -367,3 +367,25 @@ test("underestimated optional assets and cancellations inside a pressure callbac
   assert.equal(cache.bytes, 0);
   cache.dispose();
 });
+
+test("water jets upload births only, keeping both sides of a wrapped stream", () => {
+  const root = new Group(), clock = uniform(10);
+  const water = createWaterFlight(root, 48, clock);
+  const shot = { element: "bubble", position: new Vector3(), velocity: new Vector3(0, 0, -3) };
+  const jets = root.getObjectByName("water-shear").geometry;
+  const births = jets.attributes.jetOrigin;
+  // Five 120 Hz ticks, four jets per tick. Begin just before wrap.
+  const emit = () => water.add(shot, { seed: 1, waterTime: 9.95, nextMist: 11 }, .2, 10, 3, false);
+  for (let i = 0; i < 38; ++i) emit();
+  water.flush();
+  assert.equal(jets.instanceCount, 760);
+  assert.deepEqual(births.updateRanges, [{ start: 0, count: 760 * 4 }]);
+  births.clearUpdateRanges();
+  const version = births.version;
+  water.flush();
+  assert.equal(births.version, version);
+  emit();
+  water.flush();
+  assert.deepEqual(births.updateRanges, [{ start: 760 * 4, count: 8 * 4 }, { start: 0, count: 12 * 4 }]);
+  water.dispose();
+});

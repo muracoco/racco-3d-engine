@@ -9,7 +9,7 @@ import {
   BufferGeometry,
   DoubleSide,
   Color,
-  DynamicDrawUsage,
+  StreamDrawUsage,
   Group,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -63,11 +63,11 @@ function field(capacity) {
   geometry.instanceCount = 0;
   const names = ["orbCenter", "orbTint", "orbPhase", "orbAxis"];
   const streams = names.map((name) => {
-    const a = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage);
+    const a = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(StreamDrawUsage);
     geometry.setAttribute(name, a);
     return a;
   });
-  const noise = new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage);
+  const noise = new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(StreamDrawUsage);
   geometry.setAttribute("orbNoise", noise);
   streams.push(noise);
   const [center, tint, params, axis] = names.map((name) => attribute(name, "vec4"));

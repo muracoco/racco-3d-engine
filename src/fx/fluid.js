@@ -6,7 +6,7 @@ import {
   AdditiveBlending,
   NormalBlending,
   DoubleSide,
-  DynamicDrawUsage,
+  StreamDrawUsage,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
@@ -28,7 +28,7 @@ import {
   varying,
   vec3,
 } from "three/tsl";
-import { updateInstancePrefix } from "../instance-updates.js";
+import { markAttributeRange, updateInstancePrefix } from "../instance-updates.js";
 import { createParticular } from "./particular.js";
 
 const up = new Vector3(0, 1, 0);
@@ -225,7 +225,7 @@ function batch(scene, capacity, kind, clock, membrane = false, quality = "ultra"
       new Float32Array(capacity * 4 * (kind === "bubble" ? 6 : kind === "tide" ? 3 : 1)),
       4,
     );
-    geometry.setAttribute(name, stream.setUsage(DynamicDrawUsage));
+    geometry.setAttribute(name, stream.setUsage(StreamDrawUsage));
     return stream;
   });
   const [pos, axis, side, data] = names.map((name) => attribute(name, "vec4"));
@@ -300,7 +300,7 @@ function createJets(scene, clock) {
   geometry.instanceCount = 0;
   const names = ["jetOrigin", "jetVelocity", "jetCurl", "jetTint"];
   const buffers = names.map((name) => {
-    const a = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(DynamicDrawUsage);
+    const a = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(StreamDrawUsage);
     geometry.setAttribute(name, a);
     return a;
   });
@@ -350,6 +350,7 @@ function createJets(scene, clock) {
   scene.add(mesh);
   let cursor = 0,
     count = 0,
+    written = 0,
     until = 0;
   const start = new Vector3(),
     tangent = new Vector3();
@@ -361,6 +362,7 @@ function createJets(scene, clock) {
     const ticks = Math.min(5, Math.floor((now - (record.waterTime ?? now - 0.009)) * 120));
     if (ticks < 1) return;
     const strands = sea ? 2 : tide ? 6 : 4;
+    written += ticks * strands;
     tangent.crossVectors(axis, side);
     for (let k = 0; k < ticks; k++)
       for (let j = 0; j < strands; j++) {
@@ -419,10 +421,22 @@ function createJets(scene, clock) {
     shed,
     flush() {
       geometry.instanceCount = clock.value < until ? count : 0;
-      if (geometry.instanceCount) for (const b of buffers) updateInstancePrefix(b, count);
+      // Existing jets animate in the shader. Only their birth records
+      // change. Keep any pending ranges if a draw is skipped.
+      if (!written) return;
+      const first = (cursor - written % limit + limit) % limit;
+      const tail = Math.min(written, limit - first);
+      for (const b of buffers) {
+        if (written >= limit) updateInstancePrefix(b, limit);
+        else {
+          markAttributeRange(b, first, tail);
+          markAttributeRange(b, 0, written - tail);
+        }
+      }
+      written = 0;
     },
     clear() {
-      geometry.instanceCount = count = cursor = until = 0;
+      geometry.instanceCount = count = cursor = written = until = 0;
     },
     dispose() {
       mesh.removeFromParent();
