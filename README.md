@@ -164,6 +164,8 @@ const ratio = display.drawingPixelRatio({
 #### 水中の採光、反射、粒子
 
 - `/water` の `createApertureMap(T, {width, levels, split})` で天窓の透過量を表す正方形テクスチャを作る。`updateApertureMap(plate, pixels)` に1画素1バイトの配列か同期書き込み関数を渡す。通常はR8。軽量合成の `split: true` は中心光と半影を分離してからRG8を縮小する。両方式で `waterCoefficients` と `seabedReturn` を共有できる。
+- `/src/viewport.js` の `createViewport` は `createWebGPU` と `createWebGL` の生成関数を受け取る。両方を指定する場合、後者で代替描画のモジュールを遅延取得し、渡されたキャンバスでだけWebGL2を確保できる。事前確保した `reserved` も引き続き使える。
+- 水面を動かすときは、世界座標XZに対応する正方形のレンダーターゲットの赤チャンネルを天窓の代わりに使える。光の芯を32/255より明るく格納し、ミップを生成してから `sampleLight` を呼ぶ。水面、砂、粒子には同じ `apertureAt(xz, lod)` を使う。テクスチャの寿命と動的な更新番号は呼び出し側が管理する。
 - `/webgpu/water-light` の `createWaterLight(T, N, {plate, size, sun, height, meanLevel, spectrumSize})` にはR8の天窓、世界単位の幅、太陽へ向かう方向ノード、天井と水面の高さ、波の解像度を渡す。`setSpectrum(displacement, normals, span, scroll)` は大波の変位と次の帯域の法線を借り、引数なしで解除する。`setShadow(light.shadow)` は平行光源の影を借りる。`sampleLight(p, ray, step, baked, allowShafts)` は `/webgpu/local-air` のサンプル内で使い、岸の材質は `shoreline(roughness, light)` が設定する `light.sunThroughRoof` を直射光に掛ける。停止中の履歴判定には `observeInputs` と波の更新番号を含める。解放時は光の所有者を先に破棄する。
 - `/static-view` の `staticBounds(T, geometry, instances)` はローカル行列を持つ静止物の配列を受け取る。`createStaticView(T, source, bounds, {cacheProjection})` は視点ごとに作成し、`select(frustum, clip, camera, world, pixelScale)` の後に `packet` を描く。反射用の行範囲は作業用の行列に `cropFrustumRows(clip, bottom, rows, height)` を適用する。元のジオメトリと材質は借用する。
 - `/pixel-texture` の `bufferedTexture(T, source)` は端末の再初期化に備えて共有画像をRGBA8に変換する。読み出せない場合は入力を返すので、元画像との同一性を確認して解放する。

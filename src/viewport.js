@@ -5,9 +5,8 @@ import { waitForPresentation } from "./readiness.js";
 
 // A WebGL-only host can acquire its actual drawing surface before importing
 // Three or downloading models. Never create a throwaway capability probe.
-export function reserveWebGL2(attributes, signal, onLost) {
+export function reserveWebGL2(attributes, signal, onLost, canvas = document.createElement("canvas")) {
   signal.throwIfAborted();
-  const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl2", attributes);
   if (!context || context.isContextLost()) throw Error("WebGL2 unavailable");
   let pending = true;
@@ -28,13 +27,16 @@ export function reserveWebGL2(attributes, signal, onLost) {
 
 // A single pending frame, including during asynchronous first presentation.
 // The consumer owns scene resources, camera, motion policy and recovery UI.
-export async function createViewport(THREE, { webGL, reserved, onLost, maxDelta = .1, ...selection }) {
+// A native-first host may defer both the GL import and context acquisition
+// until selection actually needs its fallback. A reservation takes priority.
+export async function createViewport(THREE, { webGL, reserved, createWebGL, onLost, maxDelta = .1, ...selection }) {
   const canvas = reserved?.canvas ?? document.createElement("canvas");
   let renderer;
   try {
     renderer = await selectRenderer(canvas, {
       ...selection,
-      createWebGL: target => createWebGLRenderer(THREE, target, reserved?.options ?? webGL)
+      createWebGL: !reserved && createWebGL ? createWebGL :
+        target => createWebGLRenderer(THREE, target, reserved?.options ?? webGL)
     });
   } finally {
     reserved?.finish(renderer?.domElement);

@@ -13,7 +13,12 @@ export function createWaterLight(T, N, {
   if (!plate?.isTexture || !(size > 0 && Number.isFinite(size)) || !sun) {
     throw new TypeError("Expected a light map, world width and direction node");
   }
-  const maxLod = Math.max(0, plate.mipmaps.length - 1);
+  // GPU-generated mip levels have no CPU images in Texture.mipmaps.
+  // The surface pass supplies the red channel in the same units as the
+  // static aperture. Both are sampled in world XZ, independent of the eye.
+  const maxLod = plate.isRenderTargetTexture && plate.generateMipmaps
+    ? Math.floor(Math.log2(Math.max(1, plate.image.width, plate.image.height)))
+    : Math.max(0, plate.mipmaps.length - 1);
   const aperture = N.texture(plate);
   function apertureAt(xz, lod = 0) {
     return aperture.sample(xz.div(size).add(.5)).level(lod).r;
@@ -161,7 +166,7 @@ export function createWaterLight(T, N, {
 
   let disposed = false;
   return {
-    waveLevel, shoreline, sampleLight, setShadow, setSpectrum, observeInputs,
+    waveLevel, apertureAt, shoreline, sampleLight, setShadow, setSpectrum, observeInputs,
     get spectral() { return wave.value.w === 1; },
     dispose() {
       if (disposed) return;
