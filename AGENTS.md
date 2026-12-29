@@ -11,6 +11,10 @@
 - /physics, /navigation, /animation and /vfx are optional. Keep /navigation/bake on the authoring side for prebuilt meshes. See README.md for initialization, update and disposal contracts.
 - Run npm test and npm run build for engine edits. Smoke the affected example and check the cube does not request unused modules. Report real GPU, software WebGPU, WebGL2 fallback and offscreen results separately. For distribution changes verify npm pack with an independent consumer.
 
+- Keep adapter selection independent of quality and resolution. Use /display and /renderer at mount. Choose terrainBudgets or waterBudgets for sampling costs. Keep art, scene lights and save migration with the caller.
+- Use /webgpu/foliage for the common far atlas, /webgpu/tracks for contact history and /webgpu/water-light for projected sunlight. These owners borrow atlases, wave fields and shadow maps. Scope them to the renderer. Keep track history with the run.
+- Use /fx/soft-depth for the unbound 1×1 sentinel. Only sample depth when bound. Use the goldBubble preset or goldFilm packet flag instead of mutating the material of the fluid batch.
+
 ## Procedural FX
 
 - Each real-time effect has one explicit `racco-3d-engine/fx/<name>` entry. Import it inside the existing runtime's `enable` factory. Keep demos, DOM, audio playback and artwork out of the plugin modules. Do not re-export the library from the root. The separate `/vfx` atlas player remains available for authored flipbooks.

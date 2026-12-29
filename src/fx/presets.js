@@ -16,6 +16,7 @@ export const plasmaPresets = presets({
 export const fluidPresets = presets({
   bubble: { element: "bubble" },
   rainbow: { element: "bubble", rainbow: true },
+  goldBubble: { element: "bubble", goldFilm: true },
   tide: { element: "tide", charge: 1 },
   sea: { element: "sea" },
 });

@@ -230,3 +230,62 @@ export function attachPassTrace(backend, trace, reportQueue) {
     }
   };
 }
+
+// Count actual device calls, including native ocean kernels which bypass
+// Three's render backend. Buffer sizes are requested bytes, not resident
+// memory. Texture allocation counts are kept separate from graph estimates.
+export function watchDevice(device, trace) {
+  const buckets = new Map(),
+    undo = [];
+  const counter = (phase) => {
+    let row = buckets.get(phase);
+    if (!row) {
+      row = { render: 0, compute: 0, textures: 0, buffers: 0, requestedBufferBytes: 0, largestBuffer: 0 };
+      buckets.set(phase, row);
+    }
+    return row;
+  };
+  const methods = {
+    createRenderPipeline: "render",
+    createRenderPipelineAsync: "render",
+    createComputePipeline: "compute",
+    createComputePipelineAsync: "compute",
+    createBuffer: "buffers",
+    createTexture: "textures"
+  };
+  for (const [name, kind] of Object.entries(methods)) {
+    const original = device[name];
+    if (typeof original !== "function") continue;
+    const own = Object.hasOwn(device, name);
+    function observe(descriptor) {
+      const result = original.call(this, descriptor);
+      const row = counter(trace.current?.phase ?? "outsideFrames");
+      row[kind]++;
+      if (kind === "buffers") {
+        row.requestedBufferBytes += descriptor.size;
+        row.largestBuffer = Math.max(row.largestBuffer, descriptor.size);
+      }
+      return result;
+    }
+    try {
+      device[name] = observe;
+    } catch {
+      continue;
+    }
+    undo.push(() => {
+      if (device[name] !== observe) return;
+      if (own) device[name] = original;
+      else delete device[name];
+    });
+  }
+  return {
+    snapshot: () => ({
+      tracked: undo.length,
+      phases: Object.fromEntries([...buckets].map(([k, v]) => [k, { ...v }]))
+    }),
+    reset: () => buckets.clear(),
+    dispose() {
+      for (const restore of undo) restore();
+    }
+  };
+}

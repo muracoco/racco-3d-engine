@@ -259,6 +259,15 @@ function batch(scene, capacity, kind, clock, membrane = false, quality = "ultra"
   material.positionNode = point;
   material.emissiveNode =
     kind === "bubble" ? color : color.add(vec3(0.42, 0.31, 0.12).mul(varying(data.w).sub(1).max(0)));
+  if (kind === "bubble" && !membrane) {
+    // Same thin film and caustics, including all detached copies. Keep the
+    // independent rainbow flag in waterDetail.x and share one draw call.
+    const film = new InstancedBufferAttribute(new Float32Array(streams[0].count), 1);
+    geometry.setAttribute("legendFilm", film.setUsage(StreamDrawUsage));
+    streams.push(film);
+    const gold = color.bgr.mul(vec3(1.65, 1.04, .44)).add(vec3(.28, .095, .012));
+    material.emissiveNode = mix(color, gold, varying(attribute("legendFilm", "float")));
+  }
   material.opacityNode = alpha.mul(varying(data.z));
   const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -490,6 +499,7 @@ export function createWaterFlight(group, capacity, clock, quality = "ultra") {
       streams[0].setXYZW(i, point.x, point.y, point.z, size);
       streams[1].setXYZW(i, axis.x, axis.y, axis.z, travel);
       streams[2].setXYZW(i, side.x, side.y, side.z, seed);
+      if (kind === "bubble") streams[4].setX(i, Number(!!p.goldFilm));
       const bond = p.rainbow;
       streams[3].setXYZW(
         i,

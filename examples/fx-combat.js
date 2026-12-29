@@ -18,7 +18,7 @@ export async function volley(options, type) {
     ? (await import("../src/fx/fluid.js")).createFluid(options)
     : (await import("../src/fx/plasma.js")).createPlasma(options);
   const names = fluid
-    ? ["bubble", "tide", "sea", "rainbow"]
+    ? ["bubble", "tide", "sea", "rainbow", "goldBubble"]
     : ["pressure", "fire", "storm", "blade", "gold", "void"];
   let next = 0,
     index = 0;

@@ -107,6 +107,10 @@ async function startPhysics() {
 | パス | 使い始める API と役割 |
 | --- | --- |
 | ルート、`/runtime`、`/timing` | ルートの `selectRenderer`、`/runtime` の `createRuntime({ timing })`。時計は `runtime.clock` を使い、計測が必要なら `/timing` の `FrameTimeSampler` を使う |
+| `/display`、`/renderer`、`/webgpu/device` | [画質と解像度の選択、WebGPUの初期化](#webgpuを優先して画質を切り替える) |
+| `/terrain`、`/webgpu/foliage`、`/webgpu/tracks` | 樹林の描き分け、地形の継ぎ目、雪面の圧密と滑走跡 |
+| `/water`、`/webgpu/water-light`、`/static-view` | 天窓と波の採光、岸の濡れ、反射用の静止物選択 |
+| `/pixel-texture`、`/fx/soft-depth` | 共有画像の再転送、深度がない時の粒子表示 |
 | `/readiness` | `prepareResources` で描画準備、`createStallTrace` で長いフレームとイベントを記録 |
 | `/webgpu/pass-plan`、`/webgpu/trace` | `createPassPlan` で描画順を定義。必要なときだけ `createPresentationTrace` と `attachPassTrace` で[パス別に計測](#frame-and-pass-tracing) |
 | `/core` | `await loadCore()` で ABI 2 を取得。`createSpatialIndex` の `attach(core)` で空間検索、`createCoreRenderPass(core)` で描画準備。直接作ったバッチは `core.release_batch(id)` で返す |
@@ -121,6 +125,50 @@ async function startPhysics() {
 **未使用時の追加通信を 0 バイトに保つ。** 任意機能の一括 import、先読み、全機能の起動時初期化は禁止。ビルドに出力された別チャンクと実際の通信を区別し、最小画面の Network で未使用の Wasm・デコーダ・Worker が取得されないことを確認する。エンジンや Three.js の複製、独自のフォールバックや二重時計、外部 CDN、Wasm メモリの直接転送は避ける。
 
 `enable` は戻り値に `dispose` がある場合に所有権を引き取る。生の Wasm API や独自の解除処理には `runtime.defer` を使う。スコープの解放は同期的で、Promise の完了は待たない。TSL の描画には WebGPURenderer が必要。従来の WebGLRenderer に切り替わった場合の制限は下の Quality and precompilation を参照。
+
+### WebGPUを優先して画質を切り替える
+
+起動時に `/renderer` の `selectRenderer` へ `createWebGPU` と `createWebGL` を渡す。
+前者の中だけで `three/webgpu` と `/webgpu/device` を読み込み、
+`createWebGPURenderer(three, canvas, adapter, options)` を返す。
+アダプターが使えない場合は元のキャンバスでWebGL2を起動する。
+画質の変更は同じデバイスで行う。カメラ、物理、保存値、解像度は維持する。
+
+```js
+// アプリの保存形式を読み取った後、既存の初期化処理で呼ぶ。
+const display = await import("racco-3d-engine/display");
+const { quality } = display.selectInitialGraphicsQuality({ storedQuality: saved.quality });
+const { resolution, touch } = display.selectInitialResolution({
+  storedResolution: saved.resolution, userAgent: navigator.userAgent,
+  maxTouchPoints: navigator.maxTouchPoints, coarse: matchMedia("(pointer:coarse)").matches,
+  anyFine: matchMedia("(any-pointer:fine)").matches
+});
+const ratio = display.drawingPixelRatio({
+  width, height, dpr: devicePixelRatio, resolution, touch, edgeLimit
+});
+```
+
+画質は `low / medium / high / ultra` の4段階。未設定時はULTRA。解像度は
+`native / 0.75 / 0.5` の文字列で、携帯端末の初期値は0.5。幅と高さは正のCSSピクセル、
+`edgeLimit` は描画先の最大辺。寸法をアプリで丸める場合は `minimumPixels: 0` も指定できる。
+`terrainBudgets[quality]` と `waterBudgets[quality]` は個別に使える読み取り専用の設定例。
+
+#### 屋外、遠景、滑走跡
+
+- `/terrain` の `terrainIndices(columns, rows, x0, z0, x1, z1, stride)` は格子の**セル数**と区画の両端を受け取る。頂点列の幅は `columns + 1`。2の累乗の間引き幅を区画に合わせ、境界だけ全頂点を残す。元の高さや衝突判定は変更しない。
+- 樹木の表示サイズは `projectedDetail(out, height, depth, focalPixels, budget.trees, start, end)` で求める。`out` はループで再利用する。親の描画区間のうち `[start, split)` を遠い側、`[split, end)` を `level` に割り当てる。末段では区間全体を遠景へ渡す。
+- `/webgpu/foliage` の `createFoliageBatch(T, N, {atlas, extent, capacity, staticCapacity, origin, focalPixels, shade})` が、`/webgpu/landscape` の `hemispherePair` と同じ2枚のアトラスを使用する。`extent` は高さに対する横幅・縦幅、`origin` は移動原点のVector3、`focalPixels` は描画高さ×投影行列の要素5÷2を返す関数。`shade({albedo, center, normal})` はシーンの照明を反映したTSLの色を返す。
+- `scene.add(batch.mesh)` 後、毎フレーム `reset()` → 固定群の `append({x,y,z,h,rot}, layer, lo, hi, id)` → `keepPrefix()` → `begin()` → 移動群の `append` → `submit()`。固定群だけ正の不変IDを使う。中心は絶対座標、回転はラジアン。`append` が `false` なら元の立体モデルを残す。破棄は `batch.dispose()`、アトラスは呼び出し側で解放する。
+- `/webgpu/tracks` の `createTrackHistory(T)` は左右の接地点を既定で64 m分保持する。`stamp(a, b)` に `{z, edges: [leftMin, leftMax, rightMin, rightMax]}` の2点を渡す。空中は書き込まない。`createTrackProfile(N, history)` は材質用のTSL関数で、XZから圧密、粗さの差、横傾斜、縁の盛り上がりを返す。画質切替時は履歴を維持し、滑走をやり直すときだけ `history.clear()` する。
+
+#### 水中の採光、反射、粒子
+
+- `/water` の `createApertureMap(T, {width, levels, split})` で天窓の透過量を表す正方形テクスチャを作る。`updateApertureMap(plate, pixels)` に1画素1バイトの配列か同期書き込み関数を渡す。通常はR8。軽量合成の `split: true` は中心光と半影を分離してからRG8を縮小する。両方式で `waterCoefficients` と `seabedReturn` を共有できる。
+- `/webgpu/water-light` の `createWaterLight(T, N, {plate, size, sun, height, meanLevel, spectrumSize})` にはR8の天窓、世界単位の幅、太陽へ向かう方向ノード、天井と水面の高さ、波の解像度を渡す。`setSpectrum(displacement, normals, span, scroll)` は大波の変位と次の帯域の法線を借り、引数なしで解除する。`setShadow(light.shadow)` は平行光源の影を借りる。`sampleLight(p, ray, step, baked, allowShafts)` は `/webgpu/local-air` のサンプル内で使い、岸の材質は `shoreline(roughness, light)` が設定する `light.sunThroughRoof` を直射光に掛ける。停止中の履歴判定には `observeInputs` と波の更新番号を含める。解放時は光の所有者を先に破棄する。
+- `/static-view` の `staticBounds(T, geometry, instances)` はローカル行列を持つ静止物の配列を受け取る。`createStaticView(T, source, bounds, {cacheProjection})` は視点ごとに作成し、`select(frustum, clip, camera, world, pixelScale)` の後に `packet` を描く。反射用の行範囲は作業用の行列に `cropFrustumRows(clip, bottom, rows, height)` を適用する。元のジオメトリと材質は借用する。
+- `/pixel-texture` の `bufferedTexture(T, source)` は端末の再初期化に備えて共有画像をRGBA8に変換する。読み出せない場合は入力を返すので、元画像との同一性を確認して解放する。
+- `/fx/soft-depth` の `bindSoftDepth(materials, camera, width, height, depth, color, distort)` をプリパス後と解除時に呼ぶ。対象は `userData.softParticle` 付きの材質。深度がない場合は解像度を1×1に戻す。シェーダーで `softResolution.x > 1.0` の時だけ深度を読み、通常のアルファは維持する。
+- `/webgpu/trace` の `watchDevice(device, trace)` は診断時だけ有効にする。`snapshot()` は描画フェーズ別のパイプライン生成数とバッファ要求量などを返す。実際のVRAM使用量ではない。計測終了時に `dispose()` で元のメソッドを復元する。
 
 ## Run the demo
 
@@ -583,7 +631,7 @@ when several rounds are visible. The batch retains no gameplay entities.
 | Import under `racco-3d-engine/fx/` | Entry and controls |
 | --- | --- |
 | plasma | createPlasma, presets pressure, fire, storm, blade, gold, void, dark-lightning |
-| fluid | createFluid, same emit/update interface, presets bubble, rainbow, tide, sea. Charge ranges from 0 to 1 |
+| fluid | createFluid, same emit/update interface, presets bubble, rainbow, goldBubble, tide, sea. Charge ranges from 0 to 1 |
 | presets | plasmaPresets and fluidPresets, data only |
 | projectile | shotReveal(position, origin, eye, start, end) and shotRadius(radius, travel, reveal) |
 | trail | createTrail({scene,camera,source,color,radius}) follows a mutable Vector3 |
@@ -606,6 +654,9 @@ or supply dtSeconds as the third begin argument. Optionally call
 `water.prepare("bubble")`, `water.prepare("tide")` or `water.prepare("sea")`
 before an existing warm-up frame. This creates the requested empty batch
 once, without emitting a shot, changing the clock or rendering a frame.
+For a gold film, use `preset: "goldBubble"` with `createFluid`, or
+`{ element: "bubble", goldFilm: true }` in a water batch. The gold and
+rainbow flags are independent. No material edits or second draw are needed.
 Other batches remain lazy. See examples/fx-combat.js for live studies using
 the high-level interface.
 
