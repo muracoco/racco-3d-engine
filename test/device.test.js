@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DirectionalLight } from "three";
 import NodeUniformsGroup from "three/src/renderers/common/nodes/NodeUniformsGroup.js";
 import Pipelines from "three/src/renderers/common/Pipelines.js";
 import { createWebGPURenderer, retainRenderPipelines } from "../src/webgpu/device.js";
@@ -35,6 +36,11 @@ test("external device destruction recovers once, owner disposal stays silent", a
   assert.equal(failures.length, 1);
   assert.equal(failures[0][0], current.renderer);
   assert.equal(failures[0][1], "device destroyed");
+  const sun = new DirectionalLight();
+  let released = 0;
+  sun.addEventListener("dispose", () => released++);
+  current.renderer.racco.shadowOwner(sun).dispose();
+  assert.equal(released, 1);
   current.renderer.dispose();
 
   const next = await create();

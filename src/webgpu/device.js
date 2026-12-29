@@ -250,19 +250,9 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     state.clearRenderList = (scene, camera) => {
       renderer._renderLists.get(scene, camera, renderer.lighting).begin().finish();
     };
-    // A light is reused across renderers. r181 caches its ShadowNode by
-    // light alone. Disposing just shadow.map leaves the next WebGPU device
-    // rendering into that cached target without attaching it to the light.
-    state.shadowOwner = light => {
-      const node = three.TSL.lights([light]).getLightNodes({ renderer })[0]?.shadowNode;
-      if (node?.shadowMap !== light.shadow.map) return light.shadow.map;
-      return { dispose() {
-        node.dispose();
-        // r181 normally drops the graph (and its old depth texture) on
-        // the next setup. The light may now stay on WebGL indefinitely.
-        node._node = null;
-      } };
-    };
+    // r188 releases the analytic shadow node on the light's dispose event.
+    // getLightNodes requires a live NodeBuilder, unavailable at teardown.
+    state.shadowOwner = light => light;
     // Resize BEFORE a render pass starts. r181 resizes a shadow lazily in
     // updateBefore(), after the first receiving object may have cached the
     // old view. Retire both attachments before building any new bind groups.
