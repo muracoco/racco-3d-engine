@@ -147,11 +147,13 @@ function verticalColumn(eye, { bottom, top, lower, upper }) {
   if (![bottom, top, lower, upper].every(Number.isFinite) ||
       !(top > bottom) || lower < 0 || upper < 0) throw RangeError('Invalid density profile');
   const scale = 1 / (top - bottom), origin = eye.y.sub(bottom).mul(scale);
-  return (ray, metres) => {
+  return (ray, metres, offset) => {
+    // A segment starting beyond the eye uses the same clipped ramp.
+    const start = offset ? origin.add(ray.y.mul(offset).mul(scale)) : origin;
     const span = ray.y.mul(metres).mul(scale);
-    const end = origin.add(span);
-    const high = origin.max(end);
-    const a = origin.min(end).clamp(), b = high.clamp();
+    const end = start.add(span);
+    const high = start.max(end);
+    const a = start.min(end).clamp(), b = high.clamp();
     const mean = a.add(b.sub(a).mul(high.sub(a.add(b).mul(.5))).div(span.abs().max(1e-6)));
     return mean.clamp().mul(upper - lower).add(lower).mul(metres);
   };
@@ -167,6 +169,7 @@ export function createHomogeneousMedium(N, {
   const illumination = ray => ({ ambient, direct: irradiance.mul(phase(ray)) });
   const columnAt = verticalDensity ? verticalColumn(eye, verticalDensity) : (_,d) => d;
   const clear = { extinction:sigma, scatter:scattering, columnAt, illumination };
+  if (verticalDensity) clear.columnBetween = (ray, a, b) => columnAt(ray, b.sub(a), a);
   function airAt(delta) {
     const length = delta.length();
     const dir = delta.div(length.max(.00001));

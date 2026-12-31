@@ -5,7 +5,7 @@ import * as N from "three/tsl";
 import { createHomogeneousMedium } from "racco-3d-engine/webgpu/atmosphere";
 import { createLocalAir, supportsLocalAir } from "racco-3d-engine/webgpu/local-air";
 
-test("a spectral medium prepares both incident histories and a matching WebGPU depth resolve", async () => {
+test("a spectral medium prepares both incident histories and a matching WebGPU depth resolve", async t => {
   const medium = createHomogeneousMedium(N, {
     eye: N.uniform(new T.Vector3()), irradiance: N.vec3(1), ambient: N.vec3(.1),
     extinction: N.vec3(.04,.02,.01), scatter: N.vec3(.005),
@@ -19,6 +19,7 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
       openness: N.float(.9), albedo: N.vec3(1), ambient: N.vec3(.1)
     })
   };
+  const interval = t.mock.method(medium.clear, "columnBetween");
   const grid = createLocalAir(T, N, medium, options);
   // Generate WGSL with the pinned Three builder without a GPU or a canvas.
   const compiler = new T.WebGPURenderer({ canvas: { width: 1, height: 1, style: {} } });
@@ -41,6 +42,7 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   grid.warm(renderer);
   assert.equal(dispatched.length, 2);
   const { S, T: transmission } = grid.fromDepth(N.float(.5), N.vec2(.5), 40);
+  assert.equal(interval.mock.callCount(), 1, "one clipped density integral per sample");
   const analytic = medium.airAt(N.vec3(0,0,-10));
   const target = new T.StorageTexture(1,1);
   const resolve = N.Fn(() => {
@@ -67,6 +69,7 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   })().compute(1);
   builder.build();
   assert.equal(builder.computeShader.match(/textureSampleLevel/g).length, 1);
+  assert.equal(interval.mock.callCount(), 1, "thin media skip the density interval");
   assert.equal(thin.incident.length, 0);
   thin.dispose();
   const camera = new T.PerspectiveCamera();

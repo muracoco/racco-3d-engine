@@ -128,7 +128,9 @@ export function createLocalAir(T,N,air,{
     const lo=at(k).mul(after).toVar(),hi=at(k.add(after)).toVar();
     // Within one cell the incident source is constant. Its integral grows
     // as 1-exp(-tau*u), whereas the local optical depth grows linearly.
-    const column=columnAt(dir,b).sub(columnAt(dir,a)).max(0);
+    // Integrate a density ramp once. Other media expose only the
+    // cumulative column and keep the endpoint difference.
+    const column=air.clear.columnBetween?.(dir,a,b) ?? columnAt(dir,b).sub(columnAt(dir,a)).max(0);
     const tau=extinction.mul(column).add(hi.a.sub(lo.a).max(0)).toVar();
     const weight=tau.mul(u).negate().exp().oneMinus().div(tau.negate().exp().oneMinus().max(1e-6));
     const t=N.mix(vec3(u),weight,N.step(.003,tau));
