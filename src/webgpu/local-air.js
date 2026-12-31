@@ -16,7 +16,7 @@ export function supportsLocalAir(renderer, { width=96, height=54, depth=24, hist
 // depth in A, so RGB transmittance is recoverable without a second grid.
 export function createLocalAir(T,N,air,{
   width=96,height=54,depth=24,near=.5,far=260,
-  sample, phase, history=true,
+  sample, phase, history=true, optical=true,
 }={}) {
   if (![width,height,depth].every(x=>Number.isInteger(x)&&x>=2) ||
       !(near>0 && far>near) || typeof sample!=='function') throw Error('Invalid local atmosphere');
@@ -112,20 +112,35 @@ export function createLocalAir(T,N,air,{
     })().compute(width*height).setName('Local atmosphere / '+write));
   }
   const kernels=history?[kernel(0),kernel(1)]:[kernel(0)];
-  function read(distance,uv) {
-    // Endpoint interpolation is linear in metres, not in view Z or log Z.
-    const k=indexAt(distance).floor(),a=endpoint(k);
-    const t=distance.div(a).sub(1).div(2**step-1).clamp();
-    const coord=vec3(uv,k.add(t).add(.5).div(depth));
-    return N.texture3DLevel(integral,coord,0).mul(distance.div(near).clamp());
+  function read(distance,uv,dir) {
+    const at=k=>N.texture3DLevel(integral,vec3(uv,k.add(.5).div(depth)),0);
+    const cell=indexAt(distance).floor();
+    if(!optical){
+      // One filtered lookup for thin media or a constrained device.
+      const t=distance.div(endpoint(cell)).sub(1).div(2**step-1).clamp();
+      return at(cell.add(t)).mul(distance.div(near).clamp());
+    }
+    // The first segment starts with zero radiance at the eye. Clamp the
+    // last cell so its far endpoint stays inside the volume, even for sky.
+    const k=cell.min(depth-2),after=N.step(near,distance);
+    const a=endpoint(k).mul(after),b=endpoint(k.add(after));
+    const u=distance.sub(a).div(b.sub(a).max(1e-6)).clamp();
+    const lo=at(k).mul(after).toVar(),hi=at(k.add(after)).toVar();
+    // Within one cell the incident source is constant. Its integral grows
+    // as 1-exp(-tau*u), whereas the local optical depth grows linearly.
+    const column=columnAt(dir,b).sub(columnAt(dir,a)).max(0);
+    const tau=extinction.mul(column).add(hi.a.sub(lo.a).max(0)).toVar();
+    const weight=tau.mul(u).negate().exp().oneMinus().div(tau.negate().exp().oneMinus().max(1e-6));
+    const t=N.mix(vec3(u),weight,N.step(.003,tau));
+    return vec4(N.mix(lo.rgb,hi.rgb,t),N.mix(lo.a,hi.a,u));
   }
   // The clear interval beyond the local grid is (S_b-S_a)/T_a, T_b/T_a.
   // Multiplying by T_local = T_a exp(-tau) cancels the division exactly.
   // Sky already contains its clear-air path and needs the same subtraction.
   function transport(delta,uv,sky=null) {
     const distance=delta.length().max(.00001);
-    const d=distance.min(far),local=read(d,uv), trans=local.a.negate().exp();
     const dir=delta.div(distance);
+    const d=distance.min(far),local=read(d,uv,dir), trans=local.a.negate().exp();
     const {ambient,direct}=illumination(dir);
     const source=ambient.add(direct).mul(scatter).div(extinction.max(1e-9));
     const Ta=extinction.mul(columnAt(dir,d)).negate().exp();

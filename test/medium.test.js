@@ -12,13 +12,14 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
     verticalDensity: { bottom: -3, top: 7, lower: 1.1, upper: .65 },
     phase: ray => ray.y.mul(.2).add(.3)
   });
-  const grid = createLocalAir(T, N, medium, {
+  const options = {
     width: 16, height: 8, depth: 12,
     sample: p => ({
       density: p.y.abs().mul(.001), sun: N.float(1), sunRGB: N.vec3(.5,.6,.8),
       openness: N.float(.9), albedo: N.vec3(1), ambient: N.vec3(.1)
     })
-  });
+  };
+  const grid = createLocalAir(T, N, medium, options);
   // Generate WGSL with the pinned Three builder without a GPU or a canvas.
   const compiler = new T.WebGPURenderer({ canvas: { width: 1, height: 1, style: {} } });
   compiler.hasFeature = () => false;
@@ -51,7 +52,23 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
     builder.build();
     assert.match(builder.computeShader, /textureStore/);
     assert.match(builder.computeShader, /textureSampleLevel/);
+    if (kernel === resolve) {
+      assert.equal(builder.computeShader.match(/textureSampleLevel/g).length, 2);
+      assert.equal(builder.computeShader.match(/texture_3d/g).length, 1);
+    }
   }
+  // The alternate path must still use one filtered lookup without either
+  // of the optional reprojection volumes, even when sampling both S and T.
+  const thin = createLocalAir(T, N, medium, { ...options, history: false, optical: false });
+  const builder = new T.WGSLNodeBuilder(null, compiler);
+  builder.compute = N.Fn(() => {
+    const segment = thin.fromDepth(N.float(.5), N.vec2(.5), 40);
+    N.textureStore(target, N.ivec2(0), N.vec4(segment.S, segment.T.r));
+  })().compute(1);
+  builder.build();
+  assert.equal(builder.computeShader.match(/textureSampleLevel/g).length, 1);
+  assert.equal(thin.incident.length, 0);
+  thin.dispose();
   const camera = new T.PerspectiveCamera();
   for (let frame = 0; frame < 2; frame++) {
     grid.begin(camera, camera.projectionMatrix, true, new T.Vector3());

@@ -2,11 +2,62 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import * as N from "three/tsl";
+import { createParticular } from "racco-3d-engine/fx/particular";
+import { createExposure } from "racco-3d-engine/webgpu/exposure";
 import { createPresentation, presentScene } from "racco-3d-engine/webgpu/presentation";
 import { selectRenderer } from "racco-3d-engine/renderer";
 import { waitForSubmission } from "racco-3d-engine/readiness";
 import { createWebGPURenderer } from "racco-3d-engine/webgpu/device";
 import { watchDevice } from "racco-3d-engine/webgpu/trace";
+
+test("particle ranges survive culled frames, swap-removal, a full drain and queued reuse", () => {
+  const fx = createParticular({ rate: 0, life: 1, capacity: 20, quality: "ultra" });
+  const geometry = fx.object.geometry;
+  const streams = ["fxOrigin", "fxMotion", "fxBirth"].map(name => geometry.getAttribute(name));
+  const expect = (start, count) => {
+    for (const stream of streams) assert.deepEqual(stream.updateRanges, [{ start, count }]);
+  };
+  const draw = () => streams.forEach(stream => stream.clearUpdateRanges());
+  fx.emit(2);
+  draw();
+  fx.update(.5);
+  fx.emit(2);
+  fx.emit(3);
+  expect(8, 20);
+  fx.update(.6);
+  assert.equal(geometry.instanceCount, 5);
+  expect(0, 20);
+  draw();
+  fx.update(.1);
+  assert.ok(streams.every(stream => stream.updateRanges.length === 0));
+  fx.emit(2);
+  expect(20, 8);
+  fx.update(2);
+  assert.equal(geometry.instanceCount, 0);
+  assert.equal(fx.launch(new T.Vector3(7, 8, 9), new T.Vector3()), true);
+  fx.update(0);
+  expect(0, 4);
+  assert.equal(streams[0].getX(0), 7);
+  fx.dispose();
+});
+
+test("histogram dispatch follows the current input on both axes without rebuilding the kernel", () => {
+  const source = new T.Texture({ width: 80, height: 50 });
+  const meter = createExposure(T, N, source);
+  const calls = [];
+  const renderer = { compute(kernel, count) { calls.push([kernel, count]); } };
+  for (const [width, height] of [[80, 50], [1000, 7], [9, 420], [641, 335], [0, 0]]) {
+    Object.assign(source.image, { width, height });
+    meter.collect(renderer);
+    meter.adapt(renderer, .02);
+  }
+  assert.deepEqual(calls.map(entry => entry[1]), [4000, undefined, 3360, undefined, 2430, undefined, 129600, undefined]);
+  assert.equal(new Set(calls.map(([kernel]) => kernel)).size, 2);
+  meter.adapt(renderer, 0, true);
+  assert.equal(calls.at(-1)[0], calls[1][0]);
+  meter.dispose();
+  source.dispose();
+});
 
 test("one presentation per frame restores a borrowed target even on an aborted draw", () => {
   const prior = {}, photo = { width: 4000, height: 3000 };

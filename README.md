@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.2.0-rc.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.2.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -146,6 +146,10 @@ WebGPU の描画経路で `/webgpu/presentation` を読み込む。描画先の�
 
 入力画像と履歴は呼び出し元が所有する。出力の大きさは描画先またはキャンバスから取得する。
 描画中に例外が出ても直前の描画先に戻す。画質変更、別デバイスへの切替時は古いスコープを破棄する。
+`createLocalAir` は格子両端の積算光を減衰に沿って補間する。薄い霧で参照回数を抑える場合は
+`optical: false` を指定する。露出計算は画像の各辺を上限までに制限し、現在の画素数で集計する。
+`createParticular` は発生・衝突・行の入れ替えで変更した範囲だけを転送する。
+非表示の間も保留区間は自動で引き継ぐため、呼び出し元での再送は不要。
 
 診断は URL に `?raccoProfile=1` を付けるか、`selectRenderer` の
 `diagnostics` に取得関数を受け取るコールバックを指定すると有効になる。

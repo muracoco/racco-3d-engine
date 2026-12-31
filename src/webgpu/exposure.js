@@ -29,7 +29,7 @@ export function createExposure(T,N,source,{
       const bin=N.uint(l.max(1/256).log2().add(8).mul(64/12).floor().clamp(0,63));
       N.atomicAdd(histogram.element(bin),N.uint(1));
     });
-  })().compute(width*height).setName('Exposure / log histogram'));
+  })().computeKernel().setName('Exposure / log histogram'));
   const reduce=owner.own(N.Fn(()=>{
     const total=N.float(count),lo=total.mul(.05),hi=total.mul(.90);
     const sum=N.float(0).toVar(),prefix=N.float(0).toVar();
@@ -41,22 +41,25 @@ export function createExposure(T,N,source,{
       prefix.assign(end);
       N.atomicStore(slot,N.uint(0));
     });
-    const target=sum.div(hi.sub(lo)).negate().exp2().mul(key).clamp(minGain,maxGain);
+    const target=sum.div(hi.sub(lo).max(.00001)).negate().exp2().mul(key).clamp(minGain,maxGain);
     const tau=target.lessThan(state).select(N.float(brightSeconds),N.float(darkSeconds));
     // A cut must also reset the stored gain. Hiding it only in the
     // presentation pass brings the old scene back on the following frame.
     const next=N.mix(state,target,dt.negate().div(tau).exp().oneMinus());
     state.assign(dt.lessThan(0).select(N.float(1),next));
   })().compute(1,[1]).setName('Exposure / trimmed mean'));
+  let samples=0;
   return {
     gain:N.storage(gain,'float',1).toReadOnly().element(0),
     collect(renderer){
-      dimensions.value.set(source.image.width,source.image.height);
-      renderer.compute(collect);
+      const {width:w,height:h}=source.image;
+      dimensions.value.set(w,h);
+      samples=Math.min(width,w)*Math.min(height,h);
+      if(samples>0)renderer.compute(collect,samples);
     },
     adapt(renderer,seconds,restart=false){
       dt.value=restart?-1:Math.max(0,Math.min(.1,seconds));
-      renderer.compute(reduce);
+      if(samples>0||restart)renderer.compute(reduce);
     },
     dispose:owner.dispose
   };

@@ -1,7 +1,7 @@
 import { StreamDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
   OctahedronGeometry, Quaternion, Vector3 } from "three/webgpu";
 import { attribute, cos, dot, positionGeometry, sin, uniform, varying, vec3 } from "three/tsl";
-import { updateInstancePrefix } from "../instance-updates.js";
+import { updateInstanceSpan } from "../instance-updates.js";
 import { budget, controls, curve, glow, gradient, mount, randomStream, vector } from "./base.js";
 
 const up = new Vector3(0, 1, 0);
@@ -29,7 +29,7 @@ export function createParticular(options = {}) {
   ctrl.velocity = vector(options.velocity ?? [0, 0, 0]);
   ctrl.turbulence = uniform(strength);
   const geometry = new InstancedBufferGeometry().copy(new OctahedronGeometry(1));
-  // Rely on updateInstancePrefix: DynamicDrawUsage also uploads unchanged
+  // Rely on updateInstanceSpan: DynamicDrawUsage also uploads unchanged
   // streams on every WebGPU pass, even with zero instances.
   const streams = ["fxOrigin", "fxMotion", "fxBirth"].map(name => {
     const attr = new InstancedBufferAttribute(new Float32Array(limit * 4), 4).setUsage(StreamDrawUsage);
@@ -61,7 +61,11 @@ export function createParticular(options = {}) {
   const axisRotation = new Quaternion().setFromUnitVectors(up, vector(direction).normalize());
   const box = vector(dimensions), p = new Vector3(), v = new Vector3(), child = new Vector3();
   const nextBirth = new Float64Array(limit);
-  let count = 0, credit = 0, dirty = false;
+  let count = 0, credit = 0, first = limit, end = 0;
+  function mark(row) {
+    first = Math.min(first, row);
+    end = Math.max(end, row + 1);
+  }
   const signed = () => random() * 2 - 1;
   function radial(out, y) {
     const a = random() * tau, r = Math.sqrt(Math.max(0, 1 - y*y));
@@ -73,8 +77,8 @@ export function createParticular(options = {}) {
     streams[0].setXYZW(count, pos.x, pos.y, pos.z, now);
     streams[1].setXYZW(count, velocity.x, velocity.y, velocity.z, isChild ? childSize : 1);
     streams[2].setXYZW(count, now, Math.max(.001, isChild ? childLife : life), random()*tau, isChild ? 1 : 0);
+    mark(count);
     nextBirth[count++] = now + interval;
-    dirty = true;
   }
   function emit(n = 1, at = ctrl.emitter, parent = ctrl.velocity) {
     if (effect.disposed) return 0;
@@ -94,9 +98,12 @@ export function createParticular(options = {}) {
     return total;
   }
   function sync() {
+    if (end || count < geometry.instanceCount) {
+      for (const stream of streams) updateInstanceSpan(stream, first, end, count);
+      first = limit;
+      end = 0;
+    }
     geometry.instanceCount = count;
-    if (dirty) for (const stream of streams) updateInstancePrefix(stream, count);
-    dirty = false;
   }
   // Evaluate the same flight at a contact or emission time. Restart a
   // ballistic segment on bounce without restarting the lifetime curves.
@@ -121,7 +128,7 @@ export function createParticular(options = {}) {
       v.y *= -bounce;
       a.setXYZW(i, p.x, p.y, p.z, now);
       b.setXYZ(i, v.x, v.y, v.z);
-      dirty = true;
+      mark(i);
     }
     if (c.getW(i)) return; // one generation only
     let children = hit && v.y > .08 ? onCollision : 0;
@@ -139,9 +146,11 @@ export function createParticular(options = {}) {
     for (let i = count-1; i >= 0; i--) {
       if (now - c.getX(i) >= c.getY(i)) {
         --count;
-        for (const stream of streams) stream.copyAt(i, stream, count);
-        nextBirth[i] = nextBirth[count];
-        dirty = true;
+        if (i !== count) {
+          for (const stream of streams) stream.copyAt(i, stream, count);
+          nextBirth[i] = nextBirth[count];
+          mark(i);
+        }
       } else if (floor != null || (interval > 0 && !c.getW(i) && now >= nextBirth[i])) events(i, now);
     }
     credit += Math.max(0, effect.rate) * fraction * dt;
