@@ -28,13 +28,18 @@ function add(row, ms) {
   row.maxMs = Math.max(row.maxMs ?? 0, ms);
 }
 
+function deviceMetrics() {
+  return {
+    device: null, deviceMs: null, resources: null, activeResources: null,
+    firstSubmissionMs: null, submissions: timings(), cpu: timings(), gpu: timings(),
+    presentation: null, canvasFrames: 0, maxPresentationsPerFrame: 0, lastFrame: null
+  };
+}
+
 export function createRendererDiagnostics(initial, notify) {
   const start = performance.now();
   const data = { initial, backend: null, reason: null, stage: 'adapter', failure: null,
-    initMs: null, deviceMs: null, firstSubmissionMs: null,
-    adapter: null, requested: null, device: null, resources: null,
-    submissions: timings(), cpu: timings(), gpu: timings(), presentation: null,
-    canvasFrames: 0, maxPresentationsPerFrame: 0, lastFrame: null, activeResources: null };
+    initMs: null, adapter: null, requested: null, previousDevice: null, ...deviceMetrics() };
   const phase = { phase: 'frame' };
   let info, before;
   function work() {
@@ -44,6 +49,15 @@ export function createRendererDiagnostics(initial, notify) {
   let requests, trace, passes, frameStart, canvasDraws = 0, disposed = false;
   function snapshot() {
     return structuredClone({ ...data, resources: requests?.snapshot() ?? data.resources });
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    passes?.dispose();
+    data.resources = requests?.snapshot() ?? null;
+    requests?.dispose();
+    requests = null;
+    passes = trace = info = before = null;
   }
   function publish() {
     // An observer must never affect device selection.
@@ -73,6 +87,14 @@ export function createRendererDiagnostics(initial, notify) {
       return device;
     },
     selected(backend, reason = null) {
+      // Games can switch to GL without starting a new selection. Preserve
+      // the failed attempt separately and ignore any pending GPU timings.
+      if (backend === 'webgl2' && data.device) {
+        dispose();
+        const fresh = deviceMetrics();
+        data.previousDevice = Object.fromEntries(Object.keys(fresh).map(key => [key, data[key]]));
+        Object.assign(data, fresh);
+      }
       data.backend = backend;
       data.reason = reason;
       data.initMs ??= performance.now() - start;
@@ -131,14 +153,6 @@ export function createRendererDiagnostics(initial, notify) {
       add(data.cpu, performance.now() - frameStart);
       frameStart = undefined;
     },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      passes?.dispose();
-      data.resources = requests?.snapshot() ?? null;
-      requests?.dispose();
-      requests = null;
-      passes = trace = info = before = null;
-    }
+    dispose
   };
 }

@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.2.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.2.1.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -162,6 +162,8 @@ WebGPU の描画経路で `/webgpu/presentation` を読み込む。描画先の�
 現在の資源数と作成回数、CPU・GPU・完了待ちの時間、描画回数と三角形数、
 描画先、切替理由を返す。`firstSubmissionMs` は選択開始から最初の完了待ちが
 終了するまでの経過時間。タイムアウトの場合は `failure` も確認する。
+同じ記録で WebGL2 に切り替えたときは、失ったデバイスの時間・描画回数・資源を
+`previousDevice` に移し、現在値を初期化する。
 `requestedBufferBytes` は作成要求の累計で、GPU の常駐量を表す値ではない。
 `timestamp-query` が使えない場合は `gpu.lastMs` が null のままになる。
 選択前に `window.addEventListener("racco-renderer", event => { ... })` を登録すると

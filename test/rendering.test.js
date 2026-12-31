@@ -128,9 +128,26 @@ test("renderer probes share counters, report failed stages and never wait for an
   device.queue.onSubmittedWorkDone = () => new Promise(() => {});
   await assert.rejects(waitForSubmission(current, 5), /completion timeout/);
   assert.equal(read().failure.stage, "submission");
+  const probe = current.racco.diagnostics;
+  probe.gpu(7);
   current.dispose();
   assert.equal(device.createBuffer, createBuffer);
+  // A fallback can keep the existing selection record. Even a late
+  // timestamp from the retired device must not describe the new canvas.
+  probe.selected("webgl2", "completion timeout");
+  probe.gpu(20);
+  const fallback = read();
+  assert.equal(fallback.backend, "webgl2");
+  assert.equal(fallback.failure.stage, "submission");
+  assert.equal(fallback.gpu.lastMs, null);
+  assert.equal(fallback.submissions.count, 0);
+  assert.equal(fallback.resources, null);
+  assert.equal(fallback.device, null);
+  assert.equal(fallback.previousDevice.gpu.lastMs, 7);
+  assert.equal(fallback.previousDevice.submissions.count, 2); // Completed and timed-out waits.
+  assert.equal(fallback.previousDevice.resources.phases.outsideFrames.requestedBufferBytes, 272);
   const next = await open(gpu, record);
+  assert.equal(read().previousDevice, null);
   assert.equal(read().failure, null);
   assert.equal(read().submissions.count, 0);
   assert.equal(read().firstSubmissionMs, null);
