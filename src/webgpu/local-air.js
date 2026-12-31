@@ -16,7 +16,7 @@ export function supportsLocalAir(renderer, { width=96, height=54, depth=24, hist
 // depth in A, so RGB transmittance is recoverable without a second grid.
 export function createLocalAir(T,N,air,{
   width=96,height=54,depth=24,near=.5,far=260,
-  sample, phase, history=true, optical=true,
+  sample, phase, history=true, optical=true, layered=true,
 }={}) {
   if (![width,height,depth].every(x=>Number.isInteger(x)&&x>=2) ||
       !(near>0 && far>near) || typeof sample!=='function') throw Error('Invalid local atmosphere');
@@ -28,13 +28,17 @@ export function createLocalAir(T,N,air,{
   // lives at midpoints. The first cell is excluded from reprojection.
   const midpoint=(1+2**(-step))*.5;
   const indexAt=d=>d.max(near).div(near).log2().div(step).clamp(0,depth-1);
-  function volume(name){
-    const t=owner.own(new T.Storage3DTexture(width,height,depth));
+  // Optical interpolation addresses two integer slices. Filtering each in
+  // XY avoids a redundant hardware blend in Z. Histories still need XYZ.
+  // WebGPU guarantees at least 256 array layers on all supported devices.
+  const layers=layered && optical && depth<=256 && !!T.StorageArrayTexture;
+  function volume(name,Type=T.Storage3DTexture){
+    const t=owner.own(new Type(width,height,depth));
     t.type=T.HalfFloatType;t.format=T.RGBAFormat;t.generateMipmaps=false;
     t.name=name;
     return t;
   }
-  const integral=volume('Local atmosphere / S, local optical depth');
+  const integral=volume('Local atmosphere / S, local optical depth',layers ? T.StorageArrayTexture : T.Storage3DTexture);
   const incident=history?[volume('Incident A'),volume('Incident B')]:[];
   const inverse=uniform(new T.Matrix4()),rotation=uniform(new T.Matrix4());
   const previous=uniform(new T.Matrix4()),previousEye=uniform(new T.Vector3());
@@ -106,14 +110,16 @@ export function createLocalAir(T,N,air,{
         const weight=N.mix(depthRGB.mul(-.5).add(1),Tseg.oneMinus().div(depthRGB.max(1e-9)),N.step(.001,depthRGB));
         S.addAssign(tr.mul(energy).mul(weight));
         tr.mulAssign(Tseg);tau.addAssign(local);
-        N.textureStore(integral,at,vec4(S,tau));
+        if(layers)N.storageTexture(integral,xy,vec4(S,tau)).depth(i).toStack();
+        else N.textureStore(integral,at,vec4(S,tau));
         lo.assign(hi);column.assign(hiColumn);
       });
     })().compute(width*height).setName('Local atmosphere / '+write));
   }
   const kernels=history?[kernel(0),kernel(1)]:[kernel(0)];
   function read(distance,uv,dir) {
-    const at=k=>N.texture3DLevel(integral,vec3(uv,k.add(.5).div(depth)),0);
+    const at=layers ? k=>N.texture(integral,uv).depth(int(k)).level(0)
+      : k=>N.texture3DLevel(integral,vec3(uv,k.add(.5).div(depth)),0);
     const cell=indexAt(distance).floor();
     if(!optical){
       // One filtered lookup for thin media or a constrained device.

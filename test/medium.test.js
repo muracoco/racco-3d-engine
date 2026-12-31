@@ -39,6 +39,9 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   assert.ok(await grid.allocate(renderer));
   assert.equal(scopes.length, 0);
   assert.deepEqual(allocations, [grid.integral, ...grid.incident]);
+  assert.equal(grid.integral.isArrayTexture, true);
+  assert.ok(grid.incident.every(t => t.is3DTexture));
+  assert.equal(grid.bytes, 16 * 8 * 12 * 8 * 3);
   grid.warm(renderer);
   assert.equal(dispatched.length, 2);
   const { S, T: transmission } = grid.fromDepth(N.float(.5), N.vec2(.5), 40);
@@ -56,7 +59,10 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
     assert.match(builder.computeShader, /textureSampleLevel/);
     if (kernel === resolve) {
       assert.equal(builder.computeShader.match(/textureSampleLevel/g).length, 2);
-      assert.equal(builder.computeShader.match(/texture_3d/g).length, 1);
+      assert.equal(builder.computeShader.match(/texture_2d_array/g).length, 1);
+    } else {
+      assert.match(builder.computeShader, /texture_storage_2d_array/);
+      assert.match(builder.computeShader, /texture_storage_3d/);
     }
   }
   // The alternate path must still use one filtered lookup without either
@@ -71,7 +77,13 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
   assert.equal(builder.computeShader.match(/textureSampleLevel/g).length, 1);
   assert.equal(interval.mock.callCount(), 1, "thin media skip the density interval");
   assert.equal(thin.incident.length, 0);
+  assert.equal(thin.integral.is3DTexture, true);
   thin.dispose();
+  for (const volume of [{ layered: false }, { depth: 257 }]) {
+    const fallback = createLocalAir(T, N, medium, { ...options, ...volume, history: false });
+    assert.equal(fallback.integral.is3DTexture, true);
+    fallback.dispose();
+  }
   const camera = new T.PerspectiveCamera();
   for (let frame = 0; frame < 2; frame++) {
     grid.begin(camera, camera.projectionMatrix, true, new T.Vector3());
