@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.2.3.tgz three@0.188.0
+npm install ./racco-3d-engine-2.2.4.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -153,6 +153,7 @@ WebGPU の描画経路で `/webgpu/presentation` を読み込む。描画先の�
 通常は `transport` または `fromDepth` で読む。生の `integral` に3Dテクスチャが必要な場合は
 `layered: false` を指定すると、同じ2点補間を3Dテクスチャで行う。
 薄い霧で参照回数を抑える場合は `optical: false` で従来の3Dテクスチャの1点参照に戻せる。
+加算合成で発光を減衰させるだけなら `transport` の戻り値の `T` だけを使う。散乱光 `S` の補間式は生成されない。
 露出計算は画像の各辺を上限までに制限し、現在の画素数で集計する。
 `createParticular` は発生・衝突・行の入れ替えで変更した範囲だけを転送する。
 非表示の間も保留区間は自動で引き継ぐため、呼び出し元での再送は不要。

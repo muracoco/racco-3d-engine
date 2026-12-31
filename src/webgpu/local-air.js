@@ -137,10 +137,12 @@ export function createLocalAir(T,N,air,{
     // Integrate a density ramp once. Other media expose only the
     // cumulative column and keep the endpoint difference.
     const column=air.clear.columnBetween?.(dir,a,b) ?? columnAt(dir,b).sub(columnAt(dir,a)).max(0);
-    const tau=extinction.mul(column).add(hi.a.sub(lo.a).max(0)).toVar();
+    // Keep the scalar optical depth separate. An additive effect reads
+    // only T and should never compile the spectral scattering weight.
+    const tau=extinction.mul(column).add(hi.a.sub(lo.a).max(0));
     const weight=tau.mul(u).negate().exp().oneMinus().div(tau.negate().exp().oneMinus().max(1e-6));
     const t=N.mix(vec3(u),weight,N.step(.003,tau));
-    return vec4(N.mix(lo.rgb,hi.rgb,t),N.mix(lo.a,hi.a,u));
+    return { rgb:N.mix(lo.rgb,hi.rgb,t), a:N.mix(lo.a,hi.a,u) };
   }
   // The clear interval beyond the local grid is (S_b-S_a)/T_a, T_b/T_a.
   // Multiplying by T_local = T_a exp(-tau) cancels the division exactly.

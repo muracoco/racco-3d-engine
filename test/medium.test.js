@@ -65,6 +65,15 @@ test("a spectral medium prepares both incident histories and a matching WebGPU d
       assert.match(builder.computeShader, /texture_storage_3d/);
     }
   }
+  // Additive effects only attenuate their own light. The two exponentials
+  // here are clear and local transmittance, with no scattering weight.
+  const additive = new T.WGSLNodeBuilder(null, compiler);
+  additive.compute = N.Fn(() => {
+    N.textureStore(target, N.ivec2(0), N.vec4(transmission, 1));
+  })().compute(1);
+  additive.build();
+  assert.equal(additive.computeShader.match(/textureSampleLevel/g).length, 2);
+  assert.equal(additive.computeShader.match(/\bexp\(/g).length, 2);
   // The alternate path must still use one filtered lookup without either
   // of the optional reprojection volumes, even when sampling both S and T.
   const thin = createLocalAir(T, N, medium, { ...options, history: false, optical: false });
