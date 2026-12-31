@@ -45,6 +45,8 @@ export async function createViewport(THREE, { webGL, reserved, createWebGL, onLo
   let frame, previous, draw, waiting = false, dirty = false, closed = false;
   function fail(error) {
     if (closed || lifetime.signal.aborted) return;
+    const diagnostics = renderer.racco?.diagnostics;
+    if (diagnostics && diagnostics.stageName !== "failed") diagnostics.failure("presentation", error);
     lifetime.abort();
     console.warn("3D viewport unavailable", error);
     onLost();
@@ -55,7 +57,10 @@ export async function createViewport(THREE, { webGL, reserved, createWebGL, onLo
     dirty = false;
     const elapsed = previous == null ? 0 : Math.min(maxDelta, Math.max(0, now - previous) / 1000);
     previous = now;
+    const probe = renderer.racco?.diagnostics;
+    probe?.begin(renderer);
     try { draw(elapsed); } catch (error) { fail(error); }
+    finally { probe?.end(); }
   }
   function request() {
     if (closed) return;

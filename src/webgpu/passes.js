@@ -1,8 +1,10 @@
+import { presentFrame } from "./presentation.js";
+
 // PostProcessing uses a full-screen triangle and a top-left UV origin.
 export function installPasses(renderer, fallback, stats, owners, { PostProcessing, buildGraph, displayEnabled }) {
   const passes = new WeakMap();
   stats.passes = 0;
-  renderer.racco.fullscreen = (source, target) => {
+  renderer.racco.fullscreen = (source, target, frame) => {
     const display = !target && source.fragmentShader.includes("<colorspace_fragment>")
       && displayEnabled(source);
     let entry = passes.get(source);
@@ -26,11 +28,16 @@ export function installPasses(renderer, fallback, stats, owners, { PostProcessin
       };
       owners.add(dispose);
       source.addEventListener("dispose", dispose);
-      entry = { version: source.version, display, graph, effect, dispose };
+      entry = { version: source.version, display, graph, effect, dispose, draw: () => effect.render() };
       passes.set(source, entry);
     }
     entry.graph.sync();
-    entry.effect.render();
+    if ((!target || frame?.photo) && !frame?.probe) {
+      presentFrame(renderer, {
+        color: entry.effect.outputNode, transfer: display ? "renderer" : "material",
+        depth: frame?.depth, depthSpace: "webgpu", motion: frame?.motion, reactive: frame?.reactive
+      }, target, entry.draw, frame?.cut);
+    } else entry.effect.render();
     ++stats.passes;
   };
 }

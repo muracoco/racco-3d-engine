@@ -194,7 +194,10 @@ export function attachPassTrace(backend, trace, reportQueue) {
         const stamps = new BigUint64Array(s.read.getMappedRange());
         const span = Number(stamps[s.n*2-1] - stamps[0]) / 1e6;
         trace.gpu(s.id, stamps, s.n, span >= 0 ? span : null);
-        if (span >= 0) reportQueue?.(span);
+        if (span >= 0) {
+          backend.renderer?.racco?.diagnostics?.gpu(span);
+          reportQueue?.(span);
+        }
       } finally { s.read.unmap(); }
     }, () => { if (!closed) trace.drop(); }).finally(() => { s.busy = false; });
   }
@@ -234,17 +237,46 @@ export function attachPassTrace(backend, trace, reportQueue) {
 // Count actual device calls, including native ocean kernels which bypass
 // Three's render backend. Buffer sizes are requested bytes, not resident
 // memory. Texture allocation counts are kept separate from graph estimates.
+const watchers = new WeakMap();
 export function watchDevice(device, trace) {
-  const buckets = new Map(),
-    undo = [];
-  const counter = (phase) => {
+  const buckets = new Map();
+  function count(kind, descriptor) {
+    const phase = trace.current?.phase ?? "outsideFrames";
     let row = buckets.get(phase);
     if (!row) {
       row = { render: 0, compute: 0, textures: 0, buffers: 0, requestedBufferBytes: 0, largestBuffer: 0 };
       buckets.set(phase, row);
     }
-    return row;
+    row[kind]++;
+    if (kind === "buffers") {
+      row.requestedBufferBytes += descriptor.size;
+      row.largestBuffer = Math.max(row.largestBuffer, descriptor.size);
+    }
+  }
+  // A game trace may reset independently of the device lifetime counters.
+  let watcher = watchers.get(device);
+  if (!watcher) {
+    watcher = observeRequests(device);
+    watchers.set(device, watcher);
+  }
+  watcher.listeners.add(count);
+  return {
+    snapshot: () => ({
+      tracked: watcher.tracked,
+      phases: Object.fromEntries([...buckets].map(([k, v]) => [k, { ...v }]))
+    }),
+    reset: () => buckets.clear(),
+    dispose() {
+      if (watcher.listeners.delete(count) && !watcher.listeners.size) {
+        watcher.dispose();
+        watchers.delete(device);
+      }
+    }
   };
+}
+
+function observeRequests(device) {
+  const undo = [], listeners = new Set();
   const methods = {
     createRenderPipeline: "render",
     createRenderPipelineAsync: "render",
@@ -259,12 +291,7 @@ export function watchDevice(device, trace) {
     const own = Object.hasOwn(device, name);
     function observe(descriptor) {
       const result = original.call(this, descriptor);
-      const row = counter(trace.current?.phase ?? "outsideFrames");
-      row[kind]++;
-      if (kind === "buffers") {
-        row.requestedBufferBytes += descriptor.size;
-        row.largestBuffer = Math.max(row.largestBuffer, descriptor.size);
-      }
+      for (const count of listeners) count(kind, descriptor);
       return result;
     }
     try {
@@ -279,11 +306,7 @@ export function watchDevice(device, trace) {
     });
   }
   return {
-    snapshot: () => ({
-      tracked: undo.length,
-      phases: Object.fromEntries([...buckets].map(([k, v]) => [k, { ...v }]))
-    }),
-    reset: () => buckets.clear(),
+    listeners, tracked: undo.length,
     dispose() {
       for (const restore of undo) restore();
     }

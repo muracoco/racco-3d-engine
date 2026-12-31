@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.1
+# Racco 3D Engine 2.2
 
 Use one Racco 3D Engine runtime per mounted site view or game. The runtime
 owns initialization, fixed updates when requested, and teardown. Enable only
@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.1.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.2.0-rc.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -37,8 +37,8 @@ import { createRuntime } from "racco-3d-engine/runtime";
 const runtime = createRuntime({ timing: { step: 1/120, maxCatchUp: .05 } });
 const renderer = await runtime.enable(() => selectRenderer(document.querySelector("canvas"), {
   createWebGL: canvas => new T.WebGLRenderer({ canvas }),
-  createWebGPU: async (canvas, adapter) =>
-    createWebGPURenderer(await import("three/webgpu"), canvas, adapter)
+  createWebGPU: async (canvas, adapter, diagnostics) =>
+    createWebGPURenderer(await import("three/webgpu"), canvas, adapter, { diagnostics })
 }));
 renderer.setSize(640, 360);
 const scene = new T.Scene();
@@ -125,6 +125,54 @@ async function startPhysics() {
 **未使用時の追加通信を 0 バイトに保つ。** 任意機能の一括 import、先読み、全機能の起動時初期化は禁止。ビルドに出力された別チャンクと実際の通信を区別し、最小画面の Network で未使用の Wasm・デコーダ・Worker が取得されないことを確認する。エンジンや Three.js の複製、独自のフォールバックや二重時計、外部 CDN、Wasm メモリの直接転送は避ける。
 
 `enable` は戻り値に `dispose` がある場合に所有権を引き取る。生の Wasm API や独自の解除処理には `runtime.defer` を使う。スコープの解放は同期的で、Promise の完了は待たない。TSL の描画には WebGPURenderer が必要。従来の WebGLRenderer に切り替わった場合の制限は下の Quality and precompilation を参照。
+
+### 2.2 の最終出力と診断
+
+WebGPU の描画経路で `/webgpu/presentation` を読み込む。描画先のスコープで
+`createPresentation(T, N, renderer, frame)` を一度だけ作り、スコープの
+`own()` に渡す。T は `three/webgpu`、N は `three/tsl`。各フレームの末尾で
+`output.present(null, cut)` を一回呼ぶ。写真を保存する場合は最終画像の
+ターゲットを第1引数に渡す。積算中のサンプルは線形色のままにする。
+後処理を使わない画面では `presentScene(renderer, scene, camera)` で直接描く。
+
+| frame の項目 | 渡す値 |
+| --- | --- |
+| `color` | シーンの線形 HDR 色を表す TSL の vec3 |
+| `depth`, `depthSpace` | 任意の深度テクスチャとその意味。通常の WebGPU 深度は `"webgpu"`（0〜1）。深度を渡すときは種類を明記する |
+| `motion`, `reactive` | 任意。左上原点で現在の UV から前回の UV を引いた値と、履歴の影響を抑える 0〜1 のマスク |
+| `grade(rgb)` | 作品ごとの階調、露出、色調を線形色で返す任意の関数 |
+| `transfer` | `"renderer"` は Three に出力変換を任せる。`"srgb"` は一度だけ明示変換し生の出力に書く。`"auto"` は出力先が sRGB 変換する場合に手動変換を省く |
+| `finish(rgb)`, `dither` | 出力変換後の任意の演出と 8 bit 向けの微細なノイズ |
+
+入力画像と履歴は呼び出し元が所有する。出力の大きさは描画先またはキャンバスから取得する。
+描画中に例外が出ても直前の描画先に戻す。画質変更、別デバイスへの切替時は古いスコープを破棄する。
+
+診断は URL に `?raccoProfile=1` を付けるか、`selectRenderer` の
+`diagnostics` に取得関数を受け取るコールバックを指定すると有効になる。
+`createWebGPU` の第3引数を `createWebGPURenderer` の `options.diagnostics` へ渡す。
+`createViewport` 以外でフレームを管理する場合は描画直前の `probe?.begin(renderer, hasPassTrace)`
+と finally 内の `probe?.end()` を対にする。既存の `attachPassTrace` がある場合は
+`hasPassTrace` に true を渡す。初回の完了待ちは既存の `waitForPresentation` で記録する。
+
+`renderer.racco?.diagnostics?.snapshot()` は起動時の能力、要求と許可、初期化時間、
+現在の資源数と作成回数、CPU・GPU・完了待ちの時間、描画回数と三角形数、
+描画先、切替理由を返す。`firstSubmissionMs` は選択開始から最初の完了待ちが
+終了するまでの経過時間。タイムアウトの場合は `failure` も確認する。
+`requestedBufferBytes` は作成要求の累計で、GPU の常駐量を表す値ではない。
+`timestamp-query` が使えない場合は `gpu.lastMs` が null のままになる。
+選択前に `window.addEventListener("racco-renderer", event => { ... })` を登録すると
+WebGL2 への切替時も `event.detail.snapshot()` を取得できる。値は外部に送信しない。
+
+### 静的ブラウザー配信
+
+ビルド時に `racco-3d-engine/browser` の `browser` を読む。形式 1 の
+`entries` と `directories` が公開入口、`authoring` が制作専用の除外ファイル、
+`packages` が依存元、`imports`、`overrides`、`aliases`
+がモジュール解決、`three`、`addons`、`vendor`、`files` が同梱物とライセンスを指定する。
+`minify` の対象は公開名を維持して個別の ESM として縮小できる。
+ビルド側で静的 import、再エクスポート、リテラルの動的 import と
+`new URL(path, import.meta.url)` をたどる。任意機能は使うときだけブラウザーが取得する。
+配信時は同じモジュールの全参照に同じ版を使い、Three と Meshopt の実体を一つずつに保つ。
 
 ### WebGPUを優先して画質を切り替える
 

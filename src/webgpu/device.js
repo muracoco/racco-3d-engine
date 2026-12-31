@@ -192,19 +192,20 @@ function bindDataTextureLifetime({ backend, _textures: textures }) {
 // Three r181 device ownership and readback. No scene, material or quality
 // policy lives here. The host provides its Three namespace and its hooks.
 export async function createWebGPURenderer(three, canvas, adapter, {
-  descriptor = {}, install, onFailure, isFatal, drawOwner
+  descriptor = {}, install, onFailure, isFatal, drawOwner, diagnostics
 } = {}) {
   const { WebGPURenderer, PMREMGenerator, getConsoleFunction, setConsoleFunction } = three;
-  const device = await adapter.requestDevice(descriptor);
+  const device = diagnostics ? await diagnostics.request(adapter, descriptor) : await adapter.requestDevice(descriptor);
   let renderer;
   try {
     renderer = new WebGPURenderer({ canvas, device, alpha: false, antialias: false });
   } catch (error) {
+    diagnostics?.dispose();
     device.destroy();
     throw error;
   }
   let disposed = false;
-  const state = renderer.racco = { PMREMGenerator, lost: false, frame: null };
+  const state = renderer.racco = { PMREMGenerator, lost: false, frame: null, diagnostics };
   let releaseDraws, releaseDataTextures, handoff;
   state.beginHandoff = () => {
     handoff?.dispose();
@@ -212,6 +213,7 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     return handoff;
   };
   function releaseResources() {
+    diagnostics?.dispose();
     handoff?.dispose();
     handoff = null;
     // Shared TSL nodes remember the last draw. Never detach another view.
@@ -221,9 +223,10 @@ export async function createWebGPURenderer(three, canvas, adapter, {
       try { releaseDraws?.(); } finally { state.dispose?.(); }
     } finally { releaseDataTextures?.(); }
   }
-  const fail = reason => {
+  const fail = (reason, stage = "render") => {
     if (state.lost) return;
     state.lost = true;
+    diagnostics?.failure(stage, reason);
     console.warn("Racco WebGPU failure", reason);
     queueMicrotask(() => { if (!disposed) onFailure?.(renderer, reason); });
   };
@@ -290,15 +293,15 @@ export async function createWebGPURenderer(three, canvas, adapter, {
       } finally { stage.destroy(); }
     };
     install?.(renderer);
-    renderer.onDeviceLost = info => fail(info.message || "device lost");
+    renderer.onDeviceLost = info => fail(info.message || "device lost", "device-lost");
     // Three r188 filters reason="destroyed". The externally supplied device
     // can be released independently of its live renderer, including while
     // no frames are submitted. Normal owner disposal sets disposed first.
     device.lost.then(info => {
-      if (!disposed && info.reason === "destroyed") fail(info.message || "device destroyed");
+      if (!disposed && info.reason === "destroyed") fail(info.message || "device destroyed", "device-lost");
     });
     state.fail = fail;
-    device.addEventListener("uncapturederror", event => fail(event.error.message));
+    device.addEventListener("uncapturederror", event => fail(event.error.message, "validation"));
     await renderer.setAnimationLoop(() => {
       const frame = state.frame;
       state.frame = null;
@@ -310,7 +313,7 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     function report(level, message, ...details) {
       if (previous) previous(level, message, ...details);
       else console[level](message, ...details);
-      if (level === "error" && isFatal(message)) fail(message);
+      if (level === "error" && isFatal(message)) fail(message, "shader");
     }
     if (isFatal) setConsoleFunction(report);
     const dispose = renderer.dispose.bind(renderer);

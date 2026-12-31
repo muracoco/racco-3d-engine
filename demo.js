@@ -56,8 +56,12 @@ function resize() {
 function draw() {
   simulation.sync(alpha);
   renderer.racco?.beginFrame();
-  if (simulation.render) simulation.render();
-  else renderer.render(scene, camera);
+  const probe = renderer.racco?.diagnostics;
+  probe?.begin(renderer);
+  try {
+    if (simulation.render) simulation.render();
+    else renderer.render(scene, camera);
+  } finally { probe?.end(); }
 }
 function fail(error) {
   if (raf) cancelAnimationFrame(raf);
@@ -171,9 +175,9 @@ async function start() {
         status.textContent = "WebGL2 (TSL)";
         return gl;
       } : webgl, disabledReason:"forced",
-      createWebGPU:forceGL?undefined:async (canvas, adapter) => {
+      createWebGPU:forceGL?undefined:async (canvas, adapter, diagnostics) => {
         const THREE=await import("three/webgpu");
-        return createWebGPURenderer(THREE, canvas, adapter, {onFailure:restoreGL});
+        return createWebGPURenderer(THREE, canvas, adapter, {diagnostics,onFailure:restoreGL});
       }
     }));
     if (renderer.backend?.isWebGPUBackend) status.textContent="WebGPU";

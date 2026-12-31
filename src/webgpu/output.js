@@ -1,3 +1,6 @@
+import { presentScene } from "./presentation.js";
+export { encodeSrgb } from "./presentation.js";
+
 // Direct output writes to the canvas once. r181's default final quad tone maps even
 // unlit sky and HUD materials. Match WebGL's per-material tone mapping,
 // transfer function and fog order without allocating an HDR frame buffer.
@@ -11,7 +14,7 @@ export function installDirectOutput(THREE, renderer) {
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
       renderer.toneMapping = THREE.NoToneMapping;
       if (original?.isColor) scene.background = background.copyLinearToSRGB(original);
-      renderer.render(scene, camera);
+      presentScene(renderer, scene, camera, true);
     } finally {
       scene.background = original;
       renderer.toneMapping = toneMapping;
@@ -47,10 +50,4 @@ export const linearToSrgb = x => x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2
 export function decodeSrgb(T, rgb) {
   const c = rgb.max(0);
   return T.mix(c.add(.055).div(1.055).pow(2.4), c.div(12.92), T.step(c, T.vec3(.04045)));
-}
-
-export function encodeSrgb(T, rgb, writerEncodes = false) {
-  if (writerEncodes) return rgb;
-  const c = rgb.max(0);
-  return T.mix(c.pow(1 / 2.4).mul(1.055).sub(.055), c.mul(12.92), T.step(c, T.vec3(.0031308)));
 }

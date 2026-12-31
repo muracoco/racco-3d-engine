@@ -4,9 +4,29 @@ import { visibleTimeout } from "./lifecycle.js";
 // optional resources have been verified. The original may still acquire GL.
 export async function selectRenderer(canvas, {
   createWebGL, createWebGPU, prepare, disabledReason = "default",
-  gpu, adapterOptions, timeoutMs = 15000, allowSoftware = false
+  gpu, adapterOptions, timeoutMs = 15000, allowSoftware = false,
+  initialBackend = createWebGPU ? "webgpu" : "webgl2",
+  diagnostics = new URLSearchParams(globalThis.location?.search).get("raccoProfile") === "1"
 }) {
-  if (!createWebGPU) return createWebGL(canvas, disabledReason);
+  let probe;
+  if (diagnostics) {
+    try {
+      const { createRendererDiagnostics } = await import("./webgpu/diagnostics.js");
+      probe = createRendererDiagnostics(initialBackend,
+        typeof diagnostics === "function" ? diagnostics : undefined);
+    } catch (error) { console.warn("Renderer diagnostics unavailable", error); }
+  }
+  async function fallback(reason) {
+    try {
+      const result = await createWebGL(canvas, reason);
+      probe?.selected("webgl2", reason);
+      return result;
+    } catch (error) {
+      probe?.failure("webgl2", error);
+      throw error;
+    }
+  }
+  if (!createWebGPU) return fallback(disabledReason);
   let candidate, next, stop, expired = false;
   async function initialize() {
     const provider = gpu === undefined ? globalThis.navigator?.gpu : gpu;
@@ -14,12 +34,15 @@ export async function selectRenderer(canvas, {
     const adapter = await provider.requestAdapter(adapterOptions);
     if (expired) return;
     if (!adapter) throw Error("no adapter");
+    probe?.adapter(adapter);
     if (!allowSoftware && (adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter ||
         /swiftshader|llvmpipe/i.test(adapter.info?.architecture ?? ""))) throw Error("software adapter");
     next = canvas.cloneNode(false);
-    candidate = await createWebGPU(next, adapter);
+    probe?.stage("device");
+    candidate = await createWebGPU(next, adapter, probe);
     if (expired) { candidate.dispose(); return; }
     if (!candidate.backend?.isWebGPUBackend) throw Error("not native WebGPU");
+    probe?.stage("prepare");
     await prepare?.(candidate);
     if (expired) return;
     if (candidate.racco?.lost) throw Error("device lost during setup");
@@ -33,10 +56,13 @@ export async function selectRenderer(canvas, {
       }, timeoutMs);
     })]);
     canvas.replaceWith(next);
+    probe?.selected("webgpu");
     return ready;
   } catch (error) {
+    if (probe && probe.stageName !== "failed") probe.failure(probe.stageName, error);
     try { candidate?.dispose(); } catch (reason) { console.warn("WebGPU cleanup", reason); }
-    return createWebGL(canvas, error?.message ?? String(error));
+    probe?.dispose();
+    return fallback(error?.message ?? String(error));
   } finally { stop?.(); }
 }
 

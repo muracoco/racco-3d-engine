@@ -141,6 +141,8 @@ export function createPreloadQueue({ load, ready, yieldFrame = nextPaint, onErro
 
 export async function waitForSubmission(renderer, timeout = 20000, { signal, foregroundOnly = false } = {}) {
   signal?.throwIfAborted();
+  const probe = renderer.racco?.diagnostics;
+  const start = probe && performance.now();
   let stop, cancel, fence, gl, frame;
   try {
     const deadline = new Promise((_, reject) => {
@@ -172,7 +174,11 @@ export async function waitForSubmission(renderer, timeout = 20000, { signal, for
       }
       poll();
     }), deadline]);
+  } catch (error) {
+    if (!signal?.aborted) probe?.failure("submission", error);
+    throw error;
   } finally {
+    probe?.submitted(performance.now() - start);
     stop();
     signal?.removeEventListener("abort", cancel);
     if (frame != null) cancelAnimationFrame(frame);
@@ -287,5 +293,9 @@ export async function waitForPresentation(renderer, { signal, paint = false, tim
   if (paint) await nextPaint(signal);
   if (!pageActive()) await waitForVisible(signal);
   signal?.throwIfAborted();
-  if (contextLost(renderer)) throw Error("device lost before presentation");
+  if (contextLost(renderer)) {
+    const error = Error("device lost before presentation");
+    renderer.racco?.diagnostics?.failure("presentation", error);
+    throw error;
+  }
 }
