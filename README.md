@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.3
+# Racco 3D Engine 2.4
 
 Use one Racco 3D Engine runtime per mounted site view or game. The runtime
 owns initialization, fixed updates when requested, and teardown. Enable only
@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.2.4.tgz three@0.188.0
+npm install ./racco-3d-engine-2.4.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -1025,3 +1025,10 @@ optical inputs for `createLocalAir` in `/webgpu/local-air`. Coefficients use inv
 world units. Check `supportsLocalAir`, allocate and warm both incident histories before
 presentation, then call begin, draw and commit for each camera. Use fromDepth with
 native WebGPU depth and top-left UVs. Reset on cuts and release the grid with the device.
+
+### 2.4 の追加機能
+
+- `/webgpu/pass-plan` の `fuse(prev, key)` は、直前の非公開 scratch 出力を読み取る処理を単一の描画に変換できる場合だけ実行関数を返す。副作用には retain を付ける。describe のバイト数は宣言された入出力を各1回とした推定値。unknown は集計外。`createLightPass` は同じ UV の加算光を RGB のみに合成する。
+- `/webgpu/optics` の representativeDepth、guidedSample、localExposure は正の線形深度と露出用チャンネルを使う。`/webgpu/temporal` の dilateMotion は前画面の UV、現深度、前深度を持つ人物用テクスチャに限る。
+- `/texture-stream` の createMipBudget(bytes) はデコード後の GPU 転送対象を集計。CPU に元の mip 列を保持する。stream の budget に渡し、表示サイズの変更時は touch(texture, pixels, priority, aheadPixels) とフレーム境界の commit() で更新。最低画質の合計が予算を超える場合は overBudget を返す。
+- `/webgpu/optimization` の createStaticBundle は固定された不透明メッシュ群専用。主視点の render を包み、束縛する資源が変わるときは invalidate、機器交換時は dispose する。利用不能なら null。`/fx/particular` の createBurstBudget は装飾専用。毎フレーム reset 後、NDC 中心、正の奥行き、NDC 半径、粒子数を claim に渡して発生割合を得る。

@@ -21,7 +21,7 @@ export function createPassPlan(resources, passes, { allocate, outputs } = {}) {
       if (reads.includes(key) && writes.includes(key)) throw Error(pass.name + ': feedback on ' + key);
     }
   }
-  const needed = new Set(outputs);
+  const sinks = new Set(outputs), needed = new Set(sinks);
   for (const key of needed) if (!table.has(key)) throw Error('Unknown output: ' + key);
   const live = [];
   for (let i = passes.length - 1; i >= 0; i--) {
@@ -34,7 +34,29 @@ export function createPassPlan(resources, passes, { allocate, outputs } = {}) {
   }
   for (const key of needed) if (['transient','scratch'].includes(table.get(key).lifetime))
     throw Error('uninitialized output: ' + key);
-  const commands = live.reverse().map(({ name, reads = [], writes = [], run }, index) => {
+  // Only inline single-consumer, non-observable intermediates. A compiler
+  // must explicitly accept both shader operations; opaque callbacks, history,
+  // cross-pixel filters and mixed formats are never assumed to commute.
+  const sequence = live.reverse();
+  const compiled = [];
+  for (const [i, next] of sequence.entries()) {
+    const prev = compiled.at(-1);
+    const key = prev?.writes?.[0];
+    if (next.fuse && prev?.writes?.length === 1 && !prev.retain && !next.retain &&
+        next.reads?.includes(key) && table.get(key).lifetime === 'scratch' &&
+        !sinks.has(key) && !sequence.slice(i+1).some(p => p.reads?.includes(key))) {
+      const reads = [...new Set([...(prev.reads ?? []), ...next.reads.filter(k => k !== key)])];
+      if (!reads.some(k => next.writes?.includes(k))) {
+        const run = next.fuse(prev, key);
+        if (typeof run === 'function') {
+          compiled[compiled.length-1] = { ...next, name:prev.name + '+' + next.name, reads, run };
+          continue;
+        }
+      }
+    }
+    compiled.push(next);
+  }
+  const commands = compiled.map(({ name, reads = [], writes = [], run }, index) => {
     for (const key of [...reads, ...writes]) {
       const entry = table.get(key);
       if (reads.includes(key) && (entry.lifetime === 'scratch' || entry.lifetime === 'transient') && !entry.written)
@@ -78,7 +100,8 @@ export function createPassPlan(resources, passes, { allocate, outputs } = {}) {
           !resource.size.every(n => Number.isInteger(n) && n > 0)) throw new Error('Invalid scratch: ' + name);
       // Exact match, including sample count, mips, view formats and any
       // application-specific constraints. Pool is local to this plan.
-      const key = JSON.stringify(resource);
+      const { alpha, lifetime, ...storage } = resource;
+      const key = JSON.stringify(storage);
       let slot = pool.find(s => s.key === key && s.last < first);
       if (!slot) {
         slot = { key, target: allocate(resource) };
@@ -101,14 +124,59 @@ export function createPassPlan(resources, passes, { allocate, outputs } = {}) {
       const attachments = {};
       for (const [key, { resource, lifetime, first, last }] of table) {
         const { target, ...spec } = resource;
-        attachments[key] = { ...spec, lifetime, first, last };
+        attachments[key] = { ...spec, lifetime, first, last, estimatedBytes: footprint(resource) };
       }
       const used = [...table].filter(([name, e]) => e.last >= 0 && bindings[name]);
       const targets = new Set(used.map(([name]) => bindings[name]));
-      return { skipped: passes.length - commands.length, logicalTargets: used.length,
-        plannedTargets: targets.size, passes: commands.map(({ name, reads, writes }) => ({ name, reads, writes })),
+      return { skipped: passes.length - live.length, fused: live.length - commands.length, logicalTargets: used.length,
+        plannedTargets: targets.size, passes: commands.map(({ name, reads, writes }) => {
+          const all = [...reads, ...writes];
+          const bytes = keys => keys.reduce((n, key) => n + (attachments[key].estimatedBytes ?? 0), 0);
+          return { name, reads, writes, readBytes: bytes(reads), writeBytes: bytes(writes),
+            unknown: all.filter(key => attachments[key].estimatedBytes === null) };
+        }),
         attachments, scratch: pool.length };
     },
     dispose
   };
+}
+
+// Fuse compatible source-only fullscreen overlays into their producer.
+// Each layer must use the same UV convention and have no destination reads,
+// depth writes, side effects or dependent samples of earlier layers.
+// The fourth channel is data (e.g. luminance), never a blend weight here.
+export function createLightPass(N, base, compile) {
+  const plain = compile(base);
+  const cache = new WeakMap();
+  let draws = 0, fused = 0;
+  return {
+    draw(target, overlay) {
+      let draw = plain;
+      if (overlay) {
+        draw = cache.get(overlay);
+        if (!draw) {
+          draw = compile(N.vec4(base.rgb.add(overlay.rgb), base.a));
+          cache.set(overlay, draw);
+        }
+        fused++;
+      }
+      draw(target);
+      draws++;
+    },
+    stats() { return { draws, fused }; }
+  };
+}
+
+// Estimate one copy per declared read/write, not physical bus traffic.
+// Unknown formats are explicitly excluded. Re-evaluate resized targets.
+function footprint(resource) {
+  const { format, size, target, samples } = resource;
+  const bpp = resource.bytesPerPixel ?? ({
+    rgba16float:8, rgba32float:16, rg16float:4, r16float:2, rgba8unorm:4,
+    r8unorm:1, r8:1, r32float:4, depth32float:4, depth:4, f32:4
+  })[format];
+  if (!bpp || !Array.isArray(size)) return null;
+  const shape = target?.width && target.height ? [target.width, target.height, target.depth ?? 1] : size;
+  if (!shape.length || !shape.every(n => Number.isSafeInteger(n) && n >= 1)) return null;
+  return shape.reduce((n, x) => n*x, bpp*Math.max(1, samples ?? target?.samples ?? 1));
 }

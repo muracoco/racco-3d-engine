@@ -262,3 +262,25 @@ export function createParticularBatch({scene,camera,renderOrder,capacity=512,min
   return {flush,reset,get object(){return batch?.object;},
     dispose(){if(!closed){closed=true;reset();batch?.dispose();}}};
 }
+
+// Cosmetic bursts only. The slots belong to the caller; re-evaluate their
+// projected footprint each frame instead of charging a fixed particle count.
+export function createBurstBudget({ area = .35, particles = 300 } = {}) {
+  if (!(area > 0 && particles >= 1)) throw RangeError('Invalid particle budget');
+  let remaining, free;
+  function reset() { remaining = area; free = particles; }
+  reset();
+  return {
+    reset,
+    claim(x, y, depth, radius, count, priority = false) {
+      if (priority) return 1;
+      if (depth <= 0 || Math.abs(x) > 1+radius || Math.abs(y) > 1+radius) return 0;
+      const coverage = Math.min(1, Math.PI * radius * radius / 4);
+      const fraction = Math.max(0, Math.min(1, free / Math.max(1,count),
+        remaining / Math.max(.00001,coverage), radius * 120));
+      free -= Math.ceil(count * fraction);
+      remaining -= coverage * fraction;
+      return fraction;
+    }
+  };
+}

@@ -63,7 +63,7 @@ export function joinMipChain(preview, detail) {
 // The supplied decoder can transfer its input buffer to a worker.
 export function createTextureStream({
   base, decode, current, fetcher = fetch, frame = requestAnimationFrame,
-  cancelFrame = cancelAnimationFrame, concurrency = 3, timeout = 15000
+  cancelFrame = cancelAnimationFrame, budget, concurrency = 3, timeout = 15000
 }) {
   if (!Number.isInteger(concurrency) || concurrency < 1) throw RangeError("Invalid texture concurrency");
   const controller = new AbortController(), {signal} = controller;
@@ -119,7 +119,7 @@ export function createTextureStream({
     try { check(); return result; }
     catch (error) { result.dispose(); throw error; }
   }
-  function promote(texture, full, remove) {
+  function promote(texture, full, remove, priority) {
     return new Promise((resolve,reject) => {
       const abort = () => { cancelFrame(id); reject(signal.reason); };
       const id = frame(() => {
@@ -130,10 +130,15 @@ export function createTextureStream({
           // The WebGPU backend cannot resize a sampled texture in place.
           // Retire its old allocation but keep identity, sampler, colour
           // space and every existing material/TSL reference.
+          const previewEdge = Math.max(texture.image.width,texture.image.height);
           texture.dispose();
           texture.image = full.image;
           texture.mipmaps = full.mipmaps;
           texture.needsUpdate = true;
+          if (budget) {
+            budget.track(texture, priority, previewEdge);
+            stats.residency = budget.commit();
+          }
           stats.upgrades++;
           resolve();
         } catch (error) { reject(error); }
@@ -166,7 +171,7 @@ export function createTextureStream({
         if (!alive) return;
         const full = await parse(joinMipChain(low,high));
         try {
-          if (alive) await promote(texture,full,remove);
+          if (alive) await promote(texture,full,remove,priority);
         } finally { full.dispose(); }
       },priority,true).catch(() => { if (!signal.aborted && alive) stats.failed++; }).finally(remove);
       return texture;
@@ -180,4 +185,71 @@ export function createTextureStream({
       for (const job of work.splice(0)) job.reject(signal.reason);
     }
   };
+}
+
+// Budget only the decoded mip payload, not browser allocations or padding.
+// Base levels remain available to all live materials. Keep full CPU chains
+// for instant promotion on a later view; remove the entry on texture disposal.
+export function createMipBudget(bytes) {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) throw RangeError('Invalid mip budget');
+  const entries = new Map();
+  let tick = 0, closed = false;
+  function track(texture, priority = 0, minimum = 1) {
+    if (closed || entries.has(texture)) throw Error('Invalid texture lease');
+    const levels = texture.mipmaps;
+    if (!levels?.length || levels.some(m => !m.data?.byteLength || !m.width || !m.height))
+      throw TypeError('Expected decoded mip data');
+    const remove = () => {
+      texture.removeEventListener('dispose', remove);
+      entries.delete(texture);
+    };
+    const sizes = levels.map(m => m.data.byteLength);
+    const floor = levels.findIndex(m => Math.max(m.width,m.height) <= minimum);
+    entries.set(texture, { floor:floor < 0 ? levels.length-1 : floor, texture, levels, image:texture.image, sizes, remove,
+      priority, last:++tick, pixels:Infinity, first:0 });
+    texture.addEventListener('dispose', remove);
+  }
+  function touch(texture, pixels, priority = 0, ahead = 0) {
+    const row = entries.get(texture);
+    if (!row) return false;
+    if (![pixels,priority,ahead].every(Number.isFinite)) throw RangeError('Invalid mip demand');
+    row.last = ++tick;
+    row.priority = priority;
+    row.pixels = Math.max(1,pixels + Math.max(0,ahead));
+    return true;
+  }
+  function commit() {
+    const rows = [...entries.values()].sort((a,b) => b.priority-a.priority || b.last-a.last);
+    let used = 0, changes = 0;
+    for (const row of rows) {
+      row.next = row.floor;
+      for (let i = row.next; i < row.sizes.length; i++) used += row.sizes[i];
+    }
+    for (const row of rows) {
+      while (row.next > 0) {
+        const m = row.levels[row.next], cost = row.sizes[row.next - 1];
+        if (Math.max(m.width,m.height) >= row.pixels || used + cost > bytes) break;
+        used += cost;
+        row.next--;
+      }
+    }
+    // Retire larger allocations first, at a frame boundary only.
+    for (const demoting of [true,false]) for (const row of rows) {
+      const { texture, first, next, image, levels, remove } = row;
+      if (next === first || (next > first) !== demoting) continue;
+      texture.removeEventListener('dispose', remove);
+      texture.dispose();
+      texture.image = next ? { ...image, width:levels[next].width, height:levels[next].height } : image;
+      texture.mipmaps = levels.slice(next);
+      texture.needsUpdate = true;
+      texture.addEventListener('dispose', remove);
+      row.first = next;
+      changes++;
+    }
+    return { used, changes, count:rows.length, overBudget:Math.max(0,used-bytes) };
+  }
+  return { track, touch, commit, dispose() {
+    closed = true;
+    for (const row of entries.values()) row.remove();
+  } };
 }

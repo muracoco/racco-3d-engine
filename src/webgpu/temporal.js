@@ -63,7 +63,7 @@ function cubic(N, image, coord, size) {
 // each channel independently. Undo the luminance compression after mixing.
 export function hdrHistory(N, {
   source, coord, size, current, previous, expectedDepth, depth, weight,
-  speed, reactive, exposureRatio = 1, five = false, catmull = false,
+  speed, reactive, exposureRatio = 1, five = false, catmull = false, adaptive = false, neighbours,
 }) {
   const compress = N.wgslFn(`
     fn compressHistory(rgb:vec3f)->vec3f {
@@ -105,7 +105,9 @@ export function hdrHistory(N, {
     const uncovered = expectedDepth.sub(previous.a.abs()).div(expectedDepth.max(1))
       .smoothstep(.006, N.mix(.035, .016, motion));
     const reject = reactive.max(hot).max(uncovered).clamp().toVar();
-    const limit = N.mix(.90, .70, motion);
+    const limit = adaptive
+      ? N.mix(.93, .62, motion).mul(N.mix(1, .65, reject))
+      : N.mix(.90, .70, motion);
     return depthHistory(N, {
       current: rgb, previous, expectedDepth, depth,
       weight: weight.clamp().mul(limit), reactive: reject,
@@ -113,8 +115,9 @@ export function hdrHistory(N, {
         const result = rgb.toVar();
         N.If(trust.greaterThan(0), () => {
           let sum = N.vec3(0), squared = N.vec3(0), low, high;
-          for (const [x, y] of offsets) {
-            const tap = source.sample(pixel.add(N.vec2(x, y)).div(size)).level(0).rgb;
+          for (const [i, [x,y]] of offsets.entries()) {
+            // Reuse only exact pixel-centre samples, never a jittered tap.
+            const tap = neighbours?.[i] ?? source.sample(pixel.add(N.vec2(x, y)).div(size)).level(0).rgb;
             const q = compress(tap).toVar();
             low = low ? low.min(q) : q;
             high = high ? high.max(q) : q;
@@ -192,4 +195,25 @@ export function cloudHistory(T,N,targets){
       finally {index=initial;bind();}
     }
   };
+}
+
+// Actor RG is previous UV (bottom origin), B current axial depth, A
+// previous depth. Borrow a neighbour's displacement only for a matching
+// surface, and translate the endpoint back to the centre of this pixel.
+export function dilateMotion(N, actor, uv, pixel, depth) {
+  const center = actor.sample(uv).level(0).toVar();
+  let best = center;
+  const error = sample => sample.a.greaterThan(0).select(sample.b.sub(depth).abs(),1e8);
+  let score = error(center);
+  for (const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+    const step = pixel.mul(N.vec2(x,y));
+    const coord = uv.add(step).clamp(pixel.mul(.5),pixel.mul(.5).oneMinus());
+    const tap = actor.sample(coord).level(0).toVar();
+    const candidate = error(tap);
+    const offset = coord.sub(uv).mul(N.vec2(1,-1));
+    const better = candidate.add(.001).lessThan(score).and(candidate.lessThan(depth.mul(.01).add(.01)));
+    best = better.select(N.vec4(tap.xy.sub(offset), tap.zw), best);
+    score = better.select(candidate,score);
+  }
+  return best;
 }
