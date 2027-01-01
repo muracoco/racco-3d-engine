@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.5
+# Racco 3D Engine 2.6
 
 - Use **one common racco-3d-engine runtime per mounted app**. Initialize with createRuntime() from /runtime. Let that owner manage optional fixed timing, renderer scopes, activation and disposal. Reset on pause, dispose on permanent exit and release device-specific scopes on replacement. Do not assemble independent engine lifecycles or copy engine code into apps.
 - Activate features through the same owner. Use runtime.enable with dynamic imports for optional modules and runtime.own for synchronous disposables. Unused features must add zero requests. Static browser builds may project modules from the single pinned dependency.

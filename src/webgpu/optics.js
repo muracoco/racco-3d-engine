@@ -160,3 +160,26 @@ export function localExposure(N, guide, color, key = .155) {
   const gain = N.float(key).div(mean.add(.018)).log2().mul(.074).clamp(-.13,.16).exp2();
   return N.mix(gain,1,color.r.max(color.g).max(color.b).smoothstep(.48,1.22));
 }
+
+// Photographic aperture in normalised vertical UV units. A nearer in-focus
+// object blocks the background; it must not be smeared across a blurred one.
+export function lensGather(N, {uv, read, depthAt, focus, aspect, aperture,
+  softness = 0, motion = N.vec2(0), samples = 12}) {
+  if (!Number.isInteger(samples) || samples < 3 || samples > 32) throw RangeError('Invalid lens taps');
+  const z = depthAt(uv).max(.001).toVar();
+  const coc = d => d.sub(focus).abs().div(d.max(.001)).clamp();
+  const radius = coc(z).mul(aperture).add(softness);
+  let sum = read(uv), total = N.float(1);
+  for (let i=0; i<samples; i++) {
+    const angle = i*2.39996323, distance = Math.sqrt((i+.5)/samples);
+    const disk = N.vec2(Math.cos(angle),Math.sin(angle)).mul(aspect).mul(distance);
+    const p = uv.add(disk.mul(radius)).sub(motion.mul(i/(samples-1))).clamp();
+    const other = depthAt(p).toVar();
+    const related = other.sub(z).abs().div(z).smoothstep(.01,.08).oneMinus();
+    const foreground = other.lessThan(z).select(coc(other).smoothstep(distance*.6,distance),0);
+    const weight = related.max(foreground);
+    sum = sum.add(read(p).mul(weight));
+    total = total.add(weight);
+  }
+  return sum.div(total);
+}

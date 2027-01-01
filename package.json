@@ -1,6 +1,6 @@
 {
   "name": "racco-3d-engine",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,6 +15,9 @@
     "./display": "./src/display.js",
     "./renderer": "./src/renderer.js",
     "./terrain": "./src/terrain.js",
+    "./terrain/erosion": "./src/erosion.js",
+    "./webgpu/splats": "./src/webgpu/splats.js",
+    "./webgpu/indirect": "./src/webgpu/indirect.js",
     "./static-view": "./src/static-view.js",
     "./water": "./src/water.js",
     "./pixel-texture": "./src/pixel-texture.js",

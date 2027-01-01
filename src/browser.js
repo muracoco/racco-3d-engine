@@ -12,7 +12,7 @@ export const browser = {
     'timing', 'vfx', 'viewport', 'wasm', 'water', 'webgl', 'worker'
   ].map(name => 'src/' + name + '.js'),
   directories: ['src/fx', 'src/webgpu'],
-  authoring: ['src/mesh-detail.js', 'src/webgpu/bake.js'],
+  authoring: ['src/erosion.js', 'src/mesh-detail.js', 'src/webgpu/bake.js'],
   // Bare imports resolve inside this package, never from the host's Three.
   packages: { three: 'three', meshoptimizer: 'meshoptimizer' },
   imports: {
