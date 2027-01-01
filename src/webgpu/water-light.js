@@ -8,7 +8,7 @@ export const waterGrids = Object.freeze({
 
 export function createWaterLight(T, N, {
   plate, size, sun, height = 8, meanLevel = 0, meanFocus = .36, spectrumSize = 256,
-  fallbackTexture = plate
+  wetLayer, fallbackTexture = plate
 }) {
   if (!plate?.isTexture || !(size > 0 && Number.isFinite(size)) || !sun) {
     throw new TypeError("Expected a light map, world width and direction node");
@@ -80,6 +80,8 @@ export function createWaterLight(T, N, {
     // A scanned mortar line should never expose a polished specular lobe
     // across the entire barrel. Keep the change in finish local to the tide.
     const porosity = roughness.clamp().toVar();
+    const normal = N.normalWorldGeometry;
+    const meanLength = wetLayer ? N.fwidth(normal).length().mul(-.05).add(1).toVar() : null;
     // Pale mineral ridges stay matte while the water darkens the porous
     // joints. Use the existing scanned microstructure, no noise overlay.
     const joint = porosity.smoothstep(.58,.91).toVar();
@@ -98,7 +100,12 @@ export function createWaterLight(T, N, {
       const rim = datum.sub(.13).abs().smoothstep(.008,.118).oneMinus().mul(porosity).mul(wet.oneMinus());
       N.diffuseColor.rgb.mulAssign(N.mix(N.vec3(1), N.vec3(.52,.69,.76), wet.max(damp.mul(.68))));
       N.diffuseColor.rgb.addAssign(N.vec3(.031,.032,.022).mul(rim));
-      roughness.assign(N.mix(roughness, roughness.mul(.51).max(.27), wet));
+      if (wetLayer) {
+        const film = wetLayer(N, { viewCosine:normal.dot(N.cameraPosition.sub(point).normalize()),
+          meanLength, wet, roughness });
+        roughness.assign(film.roughness);
+        N.diffuseColor.rgb.mulAssign(film.reflectance.oneMinus());
+      } else roughness.assign(N.mix(roughness, roughness.mul(.51).max(.27), wet));
     });
     // Only affect the direct term. The shadow map still terminates the
     // caustic, even when the surface is lit by an indirect source.

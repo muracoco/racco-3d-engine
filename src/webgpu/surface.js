@@ -43,3 +43,13 @@ export function layeredDielectric(N, { broad, smooth, coverage, scatter, glint }
     reflectedLight.directSpecular.addAssign(directSpecular);
   };
 }
+
+// A thin dielectric film. Mean length is the length of a filtered,
+// unnormalised mean normal. Convert lost variance into squared GGX alpha.
+export function wetFilm(N, { viewCosine, roughness, wet, meanLength, ior = 1.333 }) {
+  const f0 = ((ior - 1) / (ior + 1)) ** 2;
+  const variance = meanLength.clamp().oneMinus().min(.12);
+  const gloss = roughness.mul(.51).max(.16).pow(4).add(variance).sqrt().sqrt().min(1);
+  const fresnel = viewCosine.abs().clamp().oneMinus().pow(5).mul(1-f0).add(f0);
+  return { reflectance:fresnel.mul(wet), roughness:N.mix(roughness,gloss,wet) };
+}

@@ -33,7 +33,7 @@ export function projectedLod(distance, height, focalPixels, crossoverPixels, tra
 // RGBA8 and coverage-weighted object normal + front depth, per-tile mips.
 // No automatic atlas mip generation, private textures or render passes.
 export function hemispherePair(N, { color, surface, cols, rows, stacks, tile, levels },
-                               { direction, rotation, stack, uv, projectedHeight }) {
+                               { direction, rotation, stack, uv, projectedHeight, parallax = 0 }) {
   const { vec2, varying, mix, texture } = N;
   const turn = N.atan(direction.x, direction.z).sub(rotation).div(2 * Math.PI).fract().mul(cols);
   const row = direction.y.clamp().asin().mul((rows - 1) * 2 / Math.PI).round().add(stack.mul(rows));
@@ -44,11 +44,26 @@ export function hemispherePair(N, { color, surface, cols, rows, stacks, tile, le
   const st = uv.max(guard).min(guard.oneMinus());
   const coord = column => varying(vec2(column, row)).add(st).div(vec2(cols, rows * stacks));
   const a = coord(x), b = coord(x.add(1).mod(cols));
-  const ca = texture(color, a).level(level), cb = texture(color, b).level(level);
-  const na = texture(surface, a).level(level), nb = texture(surface, b).level(level);
+  let left = a, right = b;
+  const phase = varying(turn.fract());
+  if (parallax) {
+    // The surface atlas stores premultiplied front depth. Pivot at
+    // mid-depth and keep both bilinear footprints inside their capture.
+    const shift = (p, angle) => {
+      const coverage = texture(color,p).level(level).a;
+      const z = texture(surface,p).level(level).a.div(coverage.max(.001)).clamp();
+      const du = z.sub(.5).mul(angle).mul(parallax*2*Math.PI/cols)
+        .mul(coverage.smoothstep(.08,.4)).clamp(-.08,.08);
+      const offset = st.x.add(du).clamp(guard.x,guard.x.oneMinus()).sub(st.x);
+      return p.add(vec2(offset.div(cols),0));
+    };
+    left = shift(a,phase);
+    right = shift(b,phase.sub(1));
+  }
+  const ca = texture(color, left).level(level), cb = texture(color, right).level(level);
+  const na = texture(surface, left).level(level), nb = texture(surface, right).level(level);
   // Favour the nearer surface when two projections hit different branches.
   // Coverage stays continuous through the 7 -> 0 wrap, including disocclusion.
-  const phase = varying(turn.fract());
   const dz = nb.w.div(cb.w.max(.001)).sub(na.w.div(ca.w.max(.001)));
   const weight = phase.add(dz.clamp(-.5, .5).mul(phase).mul(phase.oneMinus()));
   const rgba = mix(ca, cb, weight);

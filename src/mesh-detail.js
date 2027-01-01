@@ -48,3 +48,22 @@ export function compactDetail(vertices, stride, indices) {
   });
   return { index, count:unique.size, vertices:compact.subarray(0,unique.size*stride) };
 }
+
+// Offline chain, each reduction measured against the original and therefore
+// independent of errors accumulated by previous levels. One material island.
+export async function buildDetailChain(input, tiers) {
+  await prepareMeshDetail();
+  const chain = [{ index:input.index, error:0 }];
+  let fraction = 1, tolerance = 0;
+  for (const tier of tiers) {
+    if (!(tier.fraction > 0 && tier.fraction < fraction && tier.tolerance > tolerance))
+      throw RangeError('Expected decreasing fractions and increasing absolute errors');
+    ({ fraction, tolerance } = tier);
+    const next = simplifyDetail({ ...input, fraction, tolerance });
+    const previous = chain.at(-1);
+    if (next && next.reduced.length < previous.index.length) {
+      chain.push({ index:next.reduced, bytes:next.bytes, error:Math.max(previous.error,next.error) });
+    }
+  }
+  return chain;
+}

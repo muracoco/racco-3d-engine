@@ -1,6 +1,6 @@
 {
   "name": "racco-3d-engine",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -9,6 +9,7 @@
     ".": "./src/index.js",
     "./browser": "./src/browser.js",
     "./runtime": "./src/runtime.js",
+    "./detail": "./src/detail.js",
     "./mesh-detail": "./src/mesh-detail.js",
     "./texture-stream": "./src/texture-stream.js",
     "./display": "./src/display.js",
@@ -59,6 +60,7 @@
     "./fx/projectile": "./src/fx/projectile.js",
     "./fx/trail": "./src/fx/trail.js",
     "./fx/presets": "./src/fx/presets.js",
+    "./fx/flow-field": "./src/fx/flow-field.js",
     "./fx/recipes": "./src/fx/recipes.js",
     "./fx/beam": "./src/fx/beam.js",
     "./fx/chargedBeam": "./src/fx/chargedBeam.js",

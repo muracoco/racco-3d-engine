@@ -5,7 +5,7 @@ import { hemispherePair } from "./landscape.js";
 // draw can cover both remote sectors and the far end of the moving view.
 // The atlas pair is borrowed. Apply scene fog/atmosphere only once, downstream.
 export function createFoliageBatch(T, N, {
-  atlas, extent, capacity, staticCapacity = 0, origin = new T.Vector3(), focalPixels,
+  atlas, extent, capacity, parallax = 0, staticCapacity = 0, origin = new T.Vector3(), focalPixels,
   shade = ({ albedo }) => albedo, onSubmit
 }) {
   if (!Number.isSafeInteger(capacity) || capacity < 1 || !Number.isSafeInteger(staticCapacity) ||
@@ -21,7 +21,7 @@ export function createFoliageBatch(T, N, {
   const vertex = position.add(right.mul(N.positionGeometry.x.mul(extent[0]).mul(center.w)))
     .add(up.mul(N.positionGeometry.y.mul(extent[1]).mul(center.w)));
   const sample = hemispherePair(N, atlas, {
-    direction: facing, rotation: view.x, stack: view.y, uv: N.uv(),
+    parallax, direction: facing, rotation: view.x, stack: view.y, uv: N.uv(),
     projectedHeight: center.w.mul(extent[1]).mul(uniform(1).onRenderUpdate(focalPixels)).div(toEye.length().max(1))
   });
   const noise = N.hash(N.screenCoordinate.xy.dot(vec2(17, 119)));

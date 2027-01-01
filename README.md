@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.4
+# Racco 3D Engine 2.5
 
 Use one Racco 3D Engine runtime per mounted site view or game. The runtime
 owns initialization, fixed updates when requested, and teardown. Enable only
@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.4.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.5.0.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -1032,3 +1032,11 @@ native WebGPU depth and top-left UVs. Reset on cuts and release the grid with th
 - `/webgpu/optics` の representativeDepth、guidedSample、localExposure は正の線形深度と露出用チャンネルを使う。`/webgpu/temporal` の dilateMotion は前画面の UV、現深度、前深度を持つ人物用テクスチャに限る。
 - `/texture-stream` の createMipBudget(bytes) はデコード後の GPU 転送対象を集計。CPU に元の mip 列を保持する。stream の budget に渡し、表示サイズの変更時は touch(texture, pixels, priority, aheadPixels) とフレーム境界の commit() で更新。最低画質の合計が予算を超える場合は overBudget を返す。
 - `/webgpu/optimization` の createStaticBundle は固定された不透明メッシュ群専用。主視点の render を包み、束縛する資源が変わるときは invalidate、機器交換時は dispose する。利用不能なら null。`/fx/particular` の createBurstBudget は装飾専用。毎フレーム reset 後、NDC 中心、正の奥行き、NDC 半径、粒子数を claim に渡して発生割合を得る。
+
+### 2.5 の追加機能
+
+- 制作時に `/mesh-detail` の buildDetailChain(input, tiers) に境界と属性を保持する単一材質の入力、fraction を下げ tolerance を上げる段階列を渡す。実行時は `/detail` の selectDetailLevel(levels, previous, distance, focalPixels, pixelError) が前回の段階を考慮して選択する。元の衝突形状を保持する。
+- 遠景用 `/webgpu/foliage` はオプション parallax により、被覆率で重み付けした前面深度を2視点のサンプリング位置に反映する。深度を持たない素材は既定の 0 を使う。
+- `/webgpu/surface` の wetFilm は薄膜の反射率と粗さを返す。createWaterLight の wetLayer に渡せる。`/webgpu/presentation` の frame.lut は {first,second,fade,strength}。同じ線形色空間、R が最速の立方体 Data3DTexture、線形補間を使う。2枚目は任意。色域外の明るさを残す。
+- `/fx/flow-field` の createFlowField(device,{size:96,iterations:8}) は装飾用の局所領域。step(dt,{point,force,dye,radius}) に秒、正規化座標、セル毎秒の速度加算、乗算済み RGBA、セル半径を渡す。image は同じ機器でサンプルできる GPUTexture。非表示なら step を止め、不要時は dispose する。物理判定には使わない。
+- `/fx/recipes` の createEffectPool({capacity,create}) は start(params)、update(dt,t,value)、stop()、dispose() を持つ発生器を再利用する。play(params,life,curve) は停止関数または満杯時に null を返す。life は秒、curve は等間隔の値。動作中はプールの update(dt) を1回だけ呼ぶ。

@@ -76,3 +76,49 @@ export const aquaticPresets = presets({
   waterGlint: {mode:"local",radiance:1.55,width:.008,length:.115,shimmer:.075,
     directions:[1,.42,1,.42],colors:[0xfff7d7,0xeaffff,0x79ceff]},
 });
+
+// A generation token prevents a late release from stopping a reused emitter.
+// Reset the instance in start(), including any seeded random state.
+export function createEffectPool({ capacity, create }) {
+  if (!Number.isSafeInteger(capacity) || capacity < 1) throw RangeError('Invalid effect capacity');
+  const slots = [];
+  let closed = false;
+  function stop(slot) {
+    slot.active = false;
+    slot.fx.stop();
+  }
+  return {
+    play(params, life, curve = [1,0]) {
+      if (closed) throw Error('Disposed effect pool');
+      if (!(Number.isFinite(life) && life>0 && curve.length>=2 && curve.every(Number.isFinite)))
+        throw RangeError('Invalid envelope');
+      let slot = slots.find(s => !s.active);
+      if (!slot) {
+        if (slots.length === capacity) return null;
+        slot = {fx:create(slots.length), generation:0};
+        slots.push(slot);
+      }
+      const token = ++slot.generation;
+      slot.fx.start(params);
+      Object.assign(slot, { age:0, life, curve, active:true });
+      return () => { if (slot.active && token === slot.generation) stop(slot); };
+    },
+    update(dt) {
+      if (!(dt>=0 && Number.isFinite(dt))) throw RangeError('Invalid time');
+      for (const s of slots) if (s.active) {
+        s.age += dt;
+        if (s.age >= s.life) { stop(s); continue; }
+        const t = s.age / s.life, x = t * (s.curve.length-1), i = Math.floor(x);
+        s.fx.update(dt,t,s.curve[i]+(s.curve[i+1]-s.curve[i])*(x-i));
+      }
+    },
+    dispose() {
+      closed = true;
+      for (const s of slots) {
+        if (s.active) stop(s);
+        s.fx.dispose();
+      }
+      slots.length = 0;
+    }
+  };
+}

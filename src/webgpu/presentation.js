@@ -68,7 +68,9 @@ export function upscaleStrength(N, renderer, sourceWidth, disabled) {
 export function createPresentation(T, N, renderer, frame) {
   const { color, depth, depthSpace, grade, finish, dither, transfer = "renderer", label = "Presentation" } = frame;
   if (!color || (depth && !depthSpace)) throw TypeError("Expected linear colour and labelled depth");
-  const graded = grade ? grade(color) : color;
+  const base = grade ? grade(color) : color;
+  const lut = frame.lut;
+  const graded = lut ? gradeLut(N, base, lut.first, lut.second, lut.fade, lut.strength) : base;
   const linear = transfer === "renderer" || frame.shoulder === false ? graded : highlightShoulder(graded);
   const writerDither = transfer === "renderer" || (transfer === "auto" && renderer.outputColorSpace === T.SRGBColorSpace);
   let rgb;
@@ -132,4 +134,19 @@ export function createPresentation(T, N, renderer, frame) {
       material.fragmentNode = null;
     }
   };
+}
+
+// Linear RGB, R advances fastest. The LUT is a borrowed 3D texture with
+// linear filtering. Retain highlights outside the unit cube.
+export function gradeLut(N, rgb, first, second, fade = 0, strength = 1) {
+  function read(map) {
+    const { width, height, depth } = map.image;
+    if (!(map.isData3DTexture && width === height && width === depth && width > 1))
+      throw TypeError('Expected a cubic 3D LUT');
+    const point = rgb.clamp().mul(width-1).add(.5).div(width);
+    return N.texture3D(map, point).level(0).rgb;
+  }
+  const a = read(first);
+  const result = second ? N.mix(a, read(second), N.float(fade).clamp()) : a;
+  return rgb.add(result.sub(rgb.clamp()).mul(N.float(strength).clamp())).max(0);
 }

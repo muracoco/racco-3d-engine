@@ -89,3 +89,14 @@ export function createRangeDetail(THREE, root, {
     select(dynamic, pixels, focus);
   };
 }
+
+// Project absolute errors from buildDetailChain. Stay on the current level
+// inside the dead band. The caller can attach an atlas beyond the last mesh.
+export function selectDetailLevel(levels, previous, distance, focalPixels, pixelError = 1, band = .15) {
+  if (!levels.length || !(distance > 0 && focalPixels > 0 && pixelError > 0 && band >= 0 && band < 1)) return 0;
+  let level = Number.isInteger(previous) && previous >= 0 && previous < levels.length ? previous : 0;
+  const threshold = pixelError * distance / focalPixels;
+  while (level && levels[level].error > threshold * (1+band)) level--;
+  while (level+1 < levels.length && levels[level+1].error <= threshold * (1-band)) level++;
+  return level;
+}
