@@ -77,3 +77,10 @@ export function createEffectBudget({ targetMs = 1000 / 60, windowMs = 1000, cool
     }
   };
 }
+
+// Explicit opt-in for trials until measured on a physical adapter. Never read
+// location at module evaluation or turn a renderer switch into a quality change.
+export function trial(search, name) {
+  const features = new URLSearchParams(search).get('racco24')?.split(',');
+  return !!features && (features.includes('all') || features.includes(name));
+}

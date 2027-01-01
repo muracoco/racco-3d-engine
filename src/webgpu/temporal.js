@@ -1,6 +1,6 @@
 // Optional linear-HDR temporal filter. No state, allocation of targets or
 // frame rotation here. The caller owns both histories and the jitter.
-import { depthHistory } from "./optics.js";
+import { depthHistory } from "./hdr.js";
 
 // One decision for reprojection, motion vectors and optical history. Begin
 // before submitting the graph. Only a completed submission is a predecessor.

@@ -1,6 +1,6 @@
 {
   "name": "racco-3d-engine",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -40,6 +40,9 @@
     "./webgpu/diagnostics": "./src/webgpu/diagnostics.js",
     "./webgpu/optimization": "./src/webgpu/optimization.js",
     "./webgpu/pass-plan": "./src/webgpu/pass-plan.js",
+    "./webgpu/hdr": "./src/webgpu/hdr.js",
+    "./webgpu/guided": "./src/webgpu/guided.js",
+    "./webgpu/lens": "./src/webgpu/lens.js",
     "./webgpu/optics": "./src/webgpu/optics.js",
     "./webgpu/temporal": "./src/webgpu/temporal.js",
     "./webgpu/occlusion": "./src/webgpu/occlusion.js",

@@ -1,7 +1,7 @@
 // Optional half-resolution receiver field. Derive view-space normals
 // from signed axial depths. Foreground/backdrop edges and narrow silhouettes
 // have no consistent tangent pair and contribute no contact darkening.
-import { contactBands } from "./optics.js";
+import { contactBands } from "./hdr.js";
 
 function horizonIntegral(N) {
   return N.wgslFn(`

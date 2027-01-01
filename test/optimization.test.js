@@ -79,3 +79,39 @@ test('only fuse private intermediates that the consumer can inline',()=>{
   assert.equal(separate.describe().fused,0);
   separate.dispose();
 });
+
+test('record just the main camera selection while leaving shadow casters intact', () => {
+  const root = new T.Group(), rocks = new T.Group();
+  const mesh = () => new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial());
+  const left = mesh(), right = mesh();
+  right.position.x = 10;
+  rocks.add(left, right);
+  root.add(rocks);
+  const main = { width: 1920, height: 1080 };
+  let target = main;
+  const camera = new T.PerspectiveCamera(60, 16/9, .1, 20);
+  camera.position.z = 4;
+  const bundle = createStaticBundle(T, {
+    backend: { isWebGPUBackend: true, beginBundle() {} }, getRenderTarget: () => target
+  }, root, camera);
+  const { group } = bundle;
+  const draw = expected => bundle.render(() => {
+    assert.equal(group.isBundleGroup, true);
+    assert.equal(group.children.length, 1);
+    assert.equal(group.children[0], expected);
+    target = {};
+    assert.equal(group.isBundleGroup, false);
+    assert.equal(group.children[0], rocks);
+    assert.equal(rocks.children.length, 2);
+    target = main;
+    return group.version;
+  });
+  const first = draw(left);
+  assert.equal(draw(left), first);
+  camera.position.x = 10;
+  assert.ok(draw(right) > first);
+  rocks.visible = false;
+  bundle.render(() => assert.equal(group.isBundleGroup, false));
+  bundle.dispose();
+  assert.equal(root.children[0], rocks);
+});

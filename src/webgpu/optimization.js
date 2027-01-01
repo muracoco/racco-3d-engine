@@ -1,9 +1,5 @@
-// Explicit opt-in for trials until measured on a physical adapter. Never read
-// location at module evaluation or turn a renderer switch into a quality change.
-export function trial(search, name) {
-  const features = new URLSearchParams(search).get('racco24')?.split(',');
-  return !!features && (features.includes('all') || features.includes(name));
-}
+// Keep the original import path for consumers of 2.4–2.6.
+export { trial } from '../quality.js';
 
 // r188 BundleGroup caches the visible draw list. Restrict recording to one
 // camera and one renderer scope. Keep uniforms live (static=false). The caller
@@ -23,12 +19,22 @@ export function createStaticBundle(T, renderer, root, camera) {
   if (!safe || !objects.length) return null;
   const group = new T.BundleGroup();
   group.static = false;
-  group.isBundleGroup = false;
   group.name = root.name + ' / recorded';
   group.add(...root.children.slice());
   root.add(group);
   const frustum = new T.Frustum(), clip = new T.Matrix4();
-  let closed = false, lastTarget, width, height;
+  let closed = false, lastTarget, width, height, recording = false;
+  // Three r188 deliberately skips frustum tests inside a bundle. Supply only
+  // the selected meshes during the main pass. Shadow maps nested in that
+  // pass need the entire hierarchy and the shadow camera's own culling.
+  const hierarchy = group.children, selected = [];
+  function mainPass() {
+    return recording && renderer.getRenderTarget() === lastTarget;
+  }
+  Object.defineProperties(group, {
+    isBundleGroup: { get: mainPass },
+    children: { get: () => mainPass() ? selected : hierarchy }
+  });
   return {
     group,
     render(draw) {
@@ -43,11 +49,13 @@ export function createStaticBundle(T, renderer, root, camera) {
       lastTarget = target;
       width = output.width;
       height = output.height;
+      selected.length = 0;
       for (const row of objects) {
         const { object } = row, { geometry, material } = object;
         let visible = material.visible && object.layers.test(camera.layers) &&
-          (!object.frustumCulled || frustum.intersectsObject(object));
+          (!object.frustumCulled || object.intersectsFrustum(frustum));
         for (let p = object; visible && p !== group; p = p.parent) visible = !!p?.visible;
+        if (visible) selected.push(object);
         const { start, count } = geometry.drawRange;
         const map = material.map;
         if (row.visible !== visible || row.geometry !== geometry || row.start !== start ||
@@ -59,9 +67,10 @@ export function createStaticBundle(T, renderer, root, camera) {
         }
       }
       if (dirty) group.needsUpdate = true;
-      group.isBundleGroup = true;
+      // Do not record an empty list or accidentally reuse the last non-empty one.
+      recording = selected.length > 0;
       try { return draw(); }
-      finally { group.isBundleGroup = false; }
+      finally { recording = false; }
     },
     invalidate() { group.needsUpdate = true; },
     dispose() {
@@ -69,7 +78,7 @@ export function createStaticBundle(T, renderer, root, camera) {
       closed = true;
       group.removeFromParent();
       for (const child of group.children.slice()) root.add(child);
-      objects.length = 0;
+      selected.length = objects.length = 0;
     }
   };
 }

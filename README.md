@@ -20,7 +20,7 @@ tarball produced by `npm pack`. The package is private to prevent registry
 publication. Pin the same Three.js version in the app to share one module graph.
 
 ```sh
-npm install ./racco-3d-engine-2.6.0.tgz three@0.188.0
+npm install ./racco-3d-engine-2.6.1.tgz three@0.188.0
 npm install -D vite@6
 ```
 
@@ -1047,3 +1047,9 @@ native WebGPU depth and top-left UVs. Reset on cuts and release the grid with th
 - `/webgpu/optics` の lensGather は写真用の TSL。正の線形深度を返す depthAt と線形 RGB の read、uv、focus、縦画角基準の aperture、aspect（高さ/幅, 1）を渡す。任意の motion、softness、samples（3〜32）に対応。
 - `/webgpu/indirect` の createIndirectBatch(device,capacity,indexCount) は不透明物の同一メッシュ専用。upload(Float32Array) に世界座標の球 xyzw（w が半径）、encode(encoder,planes) に内向きの平面 xyzw を6枚渡す。頂点側で visible[instance_index] を元の ID として読み、同じ encoder で drawIndexedIndirect(args,0) を呼ぶ。書込先は1視点につき1組。一度 submit するまで次の upload、encode は行わない。並び順に依存する半透明には使わない。
 - `/webgpu/splats` の createSplatView(THREE,TSL,bytes,limit) は1点32バイトの非圧縮 .splat 入力用。所有者が mesh をシーンに追加し、透視カメラを動かした後 update(camera,width,height) を呼ぶ。座標はワールド固定。カメラの奥行きで CPU ソートし、楕円をインスタンス描画する。既定上限は10万点。PLY、ストリーミング、球面調和係数には非対応。両 GPU 機能は不要時に dispose する。
+
+### 2.6.1 — optional rendering modules
+
+Use `/webgpu/hdr` for the HDR pyramid, contact bands, depth history and local exposure. Load `/webgpu/guided` only for depth-guided reconstruction and `/webgpu/lens` for photo blur. The lens weights samples across edges by the defocus of the nearer surface, retaining motion and softness at zero aperture. Use `trial` from `/src/quality.js` to decide which features to enable before importing them. The former `/webgpu/optics` and `/webgpu/optimization` imports remain valid.
+
+For `createStaticBundle`, use a fixed opaque hierarchy and a single main camera. Bind its output before calling `render(draw)`. Only the visible main-pass meshes enter the bundle. A nested shadow pass on another target traverses the original hierarchy. Rebuild the owner when the hierarchy changes.
