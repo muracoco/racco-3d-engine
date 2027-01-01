@@ -35,3 +35,11 @@ export function drawingPixelRatio({ width, height, dpr = 1, resolution, touch, e
   return Math.min(Math.max(minimumPixels / Math.min(width, height), Math.min(dpr * scale, mobileCap)),
     edgeLimit / Math.max(width, height));
 }
+
+// Size the last, UI-free writer independently from the scene buffers.
+// Retain the device's native ceiling and the reduced touch DPR cap.
+export function presentationRatio(internal, { dpr = 1, touch = false, edgeLimit = Infinity,
+  width, height, enabled = true }) {
+  return enabled ? Math.max(internal, Math.min(dpr, touch ? 1.8 : Infinity,
+    internal * 2, edgeLimit / Math.max(width, height))) : internal;
+}

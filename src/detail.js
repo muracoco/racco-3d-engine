@@ -12,6 +12,13 @@ export function prefersFullDetail(current, distance, enter, leave) {
   return current ? distance <= leave : distance < enter;
 }
 
+// Project an object-space error using the nearest bound (not its centre).
+// A separate release threshold keeps camera oscillation from flipping LOD.
+export function detailForError(current, distance, error, focal, enter, leave) {
+  if (!(enter >= leave && leave > 0 && error >= 0 && focal > 0)) return true;
+  return prefersFullDetail(current,distance,error*focal/enter,error*focal/leave);
+}
+
 // Two concatenated index ranges per geometry, described by userData.detail
 // { full, reduced, error } in index counts and object-space error. All
 // passes and copies sharing a buffer use the most demanding visible copy.

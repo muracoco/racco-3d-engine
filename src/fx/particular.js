@@ -1,4 +1,4 @@
-import { StreamDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
+import { AdditiveBlending, Matrix4, StreamDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
   OctahedronGeometry, Quaternion, Vector3 } from "three/webgpu";
 import { attribute, cos, dot, positionGeometry, sin, uniform, varying, vec3 } from "three/tsl";
 import { updateInstanceSpan } from "../instance-updates.js";
@@ -6,6 +6,8 @@ import { budget, controls, curve, glow, gradient, mount, randomStream, vector } 
 
 const up = new Vector3(0, 1, 0);
 const tau = Math.PI * 2;
+const packets = new WeakMap();
+const batched = Symbol("batched");
 
 // Analytic flight in the vertex stage, with a sparse CPU mirror for contact
 // and child births. World matrices never cross the JS/GPU boundary per particle.
@@ -39,24 +41,37 @@ export function createParticular(options = {}) {
   geometry.instanceCount = 0;
   const [origin, motion, birth] = ["fxOrigin", "fxMotion", "fxBirth"]
     .map(key => attribute(key, "vec4"));
-  const age = ctrl.time.sub(birth.x).max(0);
+  const combined = options[batched];
+  const clock = combined && attribute("fxClock","vec4");
+  const time = combined ? clock.x : ctrl.time;
+  const age = time.sub(birth.x).max(0);
   const phase = age.div(birth.y).clamp();
-  const t = ctrl.time.sub(origin.w).max(0);
+  const t = time.sub(origin.w).max(0);
   const acceleration = vector(gravity).addScaledVector(vector(wind), drag);
   const k = Math.max(0, drag);
   const travel = k > .001 ? t.mul(-k).exp().oneMinus().div(k) : t;
   const fall = k > .001 ? t.sub(travel).div(k) : t.mul(t).mul(.5);
   const ballistic = origin.xyz.add(motion.xyz.mul(travel)).add(uniform(acceleration).mul(fall));
   // Divergence-free curl field with an advected phase and per-particle seed.
-  const q = ballistic.mul(frequency).add(ctrl.time.mul(flowSpeed)).add(birth.z);
+  const q = ballistic.mul(frequency).add(time.mul(flowSpeed)).add(birth.z);
   const curl = sin(q.zxy).add(cos(q.yzx)).negate();
-  const drift = ctrl.turbulence.mul(t.smoothstep(0, Math.max(.001, fadeIn)));
+  const drift = (combined ? clock.z : ctrl.turbulence).mul(t.smoothstep(0, Math.max(.001, fadeIn)));
   let center = ballistic.add(curl.mul(drift));
   if (floor != null) center = vec3(center.x, center.y.max(floor), center.z);
   const axis = motion.xyz.div(motion.xyz.length().max(.0001));
   const body = positionGeometry.add(axis.mul(dot(positionGeometry, axis)).mul(phase.oneMinus()).mul(stretch));
-  const material = glow(gradient(colors, varying(phase)).mul(ctrl.intensity), curve(opacity, varying(phase)), blend);
+  const material = glow(gradient(colors, varying(phase)).mul(combined ? varying(clock.y) : ctrl.intensity), curve(opacity, varying(phase)), blend);
   material.positionNode = center.add(body.mul(curve(size, phase)).mul(motion.w));
+  if (combined) {
+    const local = material.positionNode;
+    const row = name => {
+      geometry.setAttribute(name,new InstancedBufferAttribute(new Float32Array(limit*4),4).setUsage(StreamDrawUsage));
+      const axis = attribute(name,"vec4");
+      return dot(axis.xyz,local).add(axis.w);
+    };
+    material.positionNode = vec3(row("fxX"),row("fxY"),row("fxZ"));
+    geometry.setAttribute("fxClock",new InstancedBufferAttribute(new Float32Array(limit*4),4).setUsage(StreamDrawUsage));
+  }
   const mesh = new Mesh(geometry, material);
   const axisRotation = new Quaternion().setFromUnitVectors(up, vector(direction).normalize());
   const box = vector(dimensions), p = new Vector3(), v = new Vector3(), child = new Vector3();
@@ -158,6 +173,14 @@ export function createParticular(options = {}) {
     credit %= 1;
   }
   const effect = mount(scene, mesh, ctrl, tick);
+  if (!combined && options.batchable && material.blending===AdditiveBlending) {
+    // Only bare additive emitters opt in. Custom materials and soft-depth
+    // nodes require a different contract and always retain their own draw.
+    const key = JSON.stringify([colors,size,opacity,stretch,acceleration.toArray(),k,floor,
+      frequency,flowSpeed,fadeIn]);
+    packets.set(effect,{key,options,material,geometry,position:material.positionNode,
+      emissive:material.emissiveNode,opacity:material.opacityNode,shape:geometry.attributes.position});
+  }
   effect.emit = emit;
   // Queue exact world-space launch vectors. One upload on the next update, including update(0).
   effect.launch = (position, velocity) => {
@@ -166,4 +189,76 @@ export function createParticular(options = {}) {
     return true;
   };
   return effect;
+}
+
+// The host supplies a single isolated additive layer, in draw order, after
+// normal simulation. Birth/death, per-emitter PRNG and contacts remain in
+// their original slots. This owner has no update loop and advances no time.
+export function createParticularBatch({scene,camera,renderOrder,capacity=512,minimum=2}) {
+  if (!scene || !camera || !(minimum>=2) || !Number.isInteger(capacity) || capacity<1)
+    throw Error("Invalid additive layer");
+  const sources=[], transform=new Matrix4(), inverse=new Matrix4();
+  const attributes=["fxOrigin","fxMotion","fxBirth","fxX","fxY","fxZ","fxClock"];
+  let batch, style, closed=false;
+  function reset() {
+    if (batch) batch.object.visible=false;
+    for (const fx of sources) if (!fx.disposed) fx.object.visible=true;
+    sources.length=0;
+  }
+  function flush(ordered,activeCamera) {
+    reset();
+    if (closed || camera!==activeCamera || ordered.length<minimum) return 0;
+    let count=0, first;
+    for (const fx of ordered) {
+      const row=packets.get(fx);
+      if (!row || fx.disposed) return 0;
+      const {object:o}=fx, {material:m,geometry:g}=o;
+      if (!o.visible || !g.instanceCount) continue;
+      if (m!==row.material || m.positionNode!==row.position || m.emissiveNode!==row.emissive ||
+          m.opacityNode!==row.opacity || g!==row.geometry || g.attributes.position!==row.shape ||
+          !m.visible || m.blending!==AdditiveBlending || !m.transparent || m.depthWrite ||
+          !m.depthTest || m.map || m.alphaMap || m.userData.softParticle || m.fragmentNode ||
+          o.renderOrder!==renderOrder || o.layers.mask!==1 || (first && first.key!==row.key)) return 0;
+      let parent=o.parent;
+      while (parent && parent!==scene && parent.visible) parent=parent.parent;
+      if (parent!==scene) return 0;
+      first??=row;
+      count+=g.instanceCount;
+    }
+    if (!first || count>capacity || (style && first.key!==style)) return 0;
+    const live=ordered.filter(fx=>fx.object.visible && fx.object.geometry.instanceCount);
+    if (live.length<minimum || new Set(live).size!==live.length) return 0;
+    if (!batch) {
+      style=first.key;
+      batch=createParticular({...first.options,scene,capacity,rate:0,quality:"ultra",[batched]:true});
+      batch.object.renderOrder=renderOrder;
+    }
+    const geometry=batch.object.geometry, out=geometry.attributes;
+    if (count>out.fxClock.count) return 0;
+    scene.updateWorldMatrix(true,false);
+    inverse.copy(scene.matrixWorld).invert();
+    let cursor=0;
+    for (const fx of live) {
+      const o=fx.object, g=o.geometry;
+      o.updateWorldMatrix(true,false);
+      const m=transform.multiplyMatrices(inverse,o.matrixWorld).elements;
+      for (let k=0;k<3;k++) {
+        const name=attributes[k];
+        out[name].array.set(g.attributes[name].array.subarray(0,4*g.instanceCount),4*cursor);
+      }
+      for (let i=0;i<g.instanceCount;i++,cursor++) {
+        out.fxX.setXYZW(cursor,m[0],m[4],m[8],m[12]);
+        out.fxY.setXYZW(cursor,m[1],m[5],m[9],m[13]);
+        out.fxZ.setXYZW(cursor,m[2],m[6],m[10],m[14]);
+        out.fxClock.setXYZW(cursor,fx.time.value,fx.intensity.value,fx.turbulence.value,0);
+      }
+    }
+    for (const name of attributes) updateInstanceSpan(out[name],0,count,count);
+    geometry.instanceCount=count;
+    batch.object.visible=true;
+    for (const fx of live) { sources.push(fx); fx.object.visible=false; }
+    return live.length-1;
+  }
+  return {flush,reset,get object(){return batch?.object;},
+    dispose(){if(!closed){closed=true;reset();batch?.dispose();}}};
 }

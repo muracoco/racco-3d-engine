@@ -273,7 +273,7 @@ export async function createWebGPURenderer(three, canvas, adapter, {
     // Photos and explicit diagnostic probes only. Present GL-compatible
     // bottom-up rows, dropping the 256-byte WebGPU copy padding. Release
     // staging memory immediately, including on loss during an exposure.
-    state.readPixels = async (target, x, y, width, height, output) => {
+    state.readPixels = async (target, x, y, width, height, output, topDown = false) => {
       const texture = renderer.backend.get(target.texture).texture;
       const row = width * 4, size = output.BYTES_PER_ELEMENT;
       const bytesPerRow = Math.ceil(row * size / 256) * 256;
@@ -287,11 +287,12 @@ export async function createWebGPURenderer(three, canvas, adapter, {
         await stage.mapAsync(GPUMapMode.READ);
         const data = new output.constructor(stage.getMappedRange());
         for (let line = 0; line < height; line++) {
-          const base = (height - 1 - line) * bytesPerRow / size;
+          const base = (topDown ? line : height - 1 - line) * bytesPerRow / size;
           output.set(data.subarray(base, base + row), line * row);
         }
       } finally { stage.destroy(); }
     };
+    state.readTopDown = (target, pixels) => state.readPixels(target, 0, 0, target.width, target.height, pixels, true);
     install?.(renderer);
     renderer.onDeviceLost = info => fail(info.message || "device lost", "device-lost");
     // Three r188 filters reason="destroyed". The externally supplied device

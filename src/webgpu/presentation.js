@@ -36,13 +36,41 @@ export function encodeSrgb(T, rgb, writerEncodes = false) {
   return T.mix(c.pow(1 / 2.4).mul(1.055).sub(.055), c.mul(12.92), T.step(c, T.vec3(.0031308)));
 }
 
+// Limit peak RGB as a unit, after the film grade and before the OETF.
+// Midtones and black pass through exactly. The renderer-owned HDR route
+// uses the renderer's existing shoulder instead.
+export function highlightShoulder(rgb) {
+  const c = rgb.max(0);
+  const peak = c.r.max(c.g).max(c.b);
+  const excess = peak.sub(.94).max(0);
+  return c.mul(peak.min(.94).add(excess.div(excess.div(.06).add(1))).div(peak.max(1e-7)));
+}
+
+// One bounded scene-linear detail correction in the final pass. Games
+// with existing taps provide their low-pass and native strength directly.
+export function restoreDetail(N, center, low, amount) {
+  const room = center.max(0).mul(.27).min(.055);
+  const detail = center.sub(low).mul(amount).clamp(room.negate(), room);
+  return center.add(detail.mul(N.luminance(center).smoothstep(.35, 1.14).oneMinus()));
+}
+
+export function upscaleStrength(N, renderer, sourceWidth, disabled) {
+  return N.uniform(0).onRenderUpdate(() => {
+    if (disabled?.() || renderer.getRenderTarget()) return 0;
+    const scale = sourceWidth() / Math.max(1, renderer.domElement.width);
+    return Math.min(1, Math.max(0, (1 - scale) * 2));
+  });
+}
+
 // Build once per renderer scope. No extra pass, history, scene copy or
 // readback. The grade is artistic, in linear RGB. Finish runs in writer
 // space, before optional one-code-value interleaved gradient noise.
 export function createPresentation(T, N, renderer, frame) {
   const { color, depth, depthSpace, grade, finish, dither, transfer = "renderer", label = "Presentation" } = frame;
   if (!color || (depth && !depthSpace)) throw TypeError("Expected linear colour and labelled depth");
-  const linear = grade ? grade(color) : color;
+  const graded = grade ? grade(color) : color;
+  const linear = transfer === "renderer" || frame.shoulder === false ? graded : highlightShoulder(graded);
+  const writerDither = transfer === "renderer" || (transfer === "auto" && renderer.outputColorSpace === T.SRGBColorSpace);
   let rgb;
   switch (transfer) {
     case "renderer": rgb = linear; break;
@@ -51,7 +79,7 @@ export function createPresentation(T, N, renderer, frame) {
     default: throw RangeError("Unknown display transfer " + transfer);
   }
   if (finish) rgb = finish(rgb);
-  if (dither) {
+  if (dither && !writerDither) {
     const noise = N.screenCoordinate.xy.dot(N.vec2(.06711056, .00583715)).fract()
       .mul(52.9829189).fract().sub(.5).div(255);
     rgb = rgb.add(noise);
@@ -73,7 +101,14 @@ export function createPresentation(T, N, renderer, frame) {
   }
   material.name = label;
   function draw() {
-    if (quad) return quad.render(renderer);
+    if (quad) {
+      if (!dither || !writerDither) return quad.render(renderer);
+      const prior = renderer.dithering;
+      try {
+        renderer.dithering = true;
+        return quad.render(renderer);
+      } finally { renderer.dithering = prior; }
+    }
     const { autoClear, toneMapping, outputColorSpace, dithering } = renderer;
     const xr = renderer.xr.enabled;
     try {

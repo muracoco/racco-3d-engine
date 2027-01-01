@@ -59,12 +59,17 @@ export function receiverField(N, { history, size, focal, valid, mode = 'bands', 
       const texel = vec2(1).div(size);
       const slope = d => {
         const a = depthAt(q.add(d)).sub(z), b = z.sub(depthAt(q.sub(d)));
-        return a.abs().lessThan(b.abs()).select(a,b);
+        // On a plane the two one-sided tangents agree, even on steep
+        // slopes. Preserve the shorter tangent but also track disagreement.
+        return vec2(a.abs().lessThan(b.abs()).select(a,b), a.sub(b).abs());
       };
-      const dx = slope(vec2(texel.x,0)).toVar(), dy = slope(vec2(0,texel.y)).toVar();
+      const sx = slope(vec2(texel.x,0)).toVar(), sy = slope(vec2(0,texel.y)).toVar();
+      const dx = sx.x, dy = sy.x;
       const span = texel.mul(2).mul(z).div(focal);
-      const limit = span.y.mul(6).add(.025);
-      N.If(dx.abs().max(dy.abs()).lessThan(limit), () => {
+      const limit = span.x.max(span.y).mul(6).add(.025);
+      const bend = sx.y.max(sy.y).div(limit);
+      const confidence = bend.smoothstep(.18, 1.25).oneMinus();
+      N.If(dx.abs().max(dy.abs()).lessThan(limit).and(bend.lessThan(1.25)), () => {
         const tx = vec3(span.x,0,0).add(vec3(v,-1).mul(dx));
         const ty = vec3(0,span.y.negate(),0).add(vec3(v,-1).mul(dy));
         const n = ty.cross(tx).normalize().toVar();
@@ -76,7 +81,7 @@ export function receiverField(N, { history, size, focal, valid, mode = 'bands', 
           const bands = contactBands(N,{ depthAt, size, radius:radius*.5 });
           occlusion = bands.dot(vec2(.21,.12));
         }
-        const fade = facing.smoothstep(.08,.34).mul(z.smoothstep(60,124).oneMinus());
+        const fade = confidence.mul(facing.smoothstep(.08,.34)).mul(z.smoothstep(60,124).oneMinus());
         const shade = contact ? contact({ q,p,n,z,focal,depthAt }) : N.float(0);
         field.assign(vec4(occlusion.clamp(0,.38).mul(fade), shade.mul(fade), z.add(1).log2().div(7), facing));
       });

@@ -19,6 +19,7 @@ export function createWaterLight(T, N, {
   const maxLod = plate.isRenderTargetTexture && plate.generateMipmaps
     ? Math.floor(Math.log2(Math.max(1, plate.image.width, plate.image.height)))
     : Math.max(0, plate.mipmaps.length - 1);
+  const texelsPerMetre = Math.max(1, plate.image?.width ?? 1, plate.image?.height ?? 1) / size;
   const aperture = N.texture(plate);
   function apertureAt(xz, lod = 0) {
     return aperture.sample(xz.div(size).add(.5)).level(lod).r;
@@ -144,7 +145,7 @@ export function createWaterLight(T, N, {
     // The interval projected onto the roof grows to several metres across
     // far rays. Filter the aperture over that interval so the three taps
     // cannot resolve into detached dots. Keep the near shaft centre sharp.
-    const lod = offset.dot(offset).mul(1.14).max(1).log2().mul(.76).min(maxLod).toVar();
+    const lod = offset.length().mul(texelsPerMetre * .65).max(1).log2().min(maxLod).toVar();
     const light = N.vec3(apertureAt(patch.sub(offset), lod), apertureAt(patch, lod), apertureAt(patch.add(offset), lod)).toVar();
     return {
       beam: light.sub(32 / 255).max(0).dot(access).mul(3.7 * 255 / (223 * 3)),
@@ -155,9 +156,12 @@ export function createWaterLight(T, N, {
   // faces. Unresolved caustics contribute their mean, never a moving stripe.
   function sampleLight(p, ray, step, baked, allowShafts,
     path = sun.mul(N.float(height).sub(p.y).max(0).div(sun.y.max(.2)))) {
-    const texels = wave.y.mul(spectrumSize).div(sun.y.max(.2));
-    const mip = step.mul(texels).max(16).log2();
-    const veins = N.mix(meanFocus, crestAt(p.add(path).xz, mip), .5).toVar();
+    const slope = sun.xz.div(sun.y.max(.2));
+    const span = ray.xz.sub(slope.mul(ray.y)).length().max(.25).mul(step);
+    const footprint = span.mul(wave.y).mul(spectrumSize).max(1);
+    const mip = footprint.log2().clamp(2, Math.log2(spectrumSize));
+    const contrast = footprint.smoothstep(spectrumSize*.12, spectrumSize*.5).oneMinus().mul(.5);
+    const veins = N.mix(meanFocus, crestAt(p.add(path).xz, mip), contrast).toVar();
     const access = sunAccess(p, ray, step, baked);
     const focus = veins.mul(.69).add(.31).mul(allowShafts).toVar();
     const shaft = shaftLight(p, ray, step, access);

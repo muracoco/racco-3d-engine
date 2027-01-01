@@ -2,7 +2,7 @@
 // (including ping-pong histories) always stay with their original owner.
 // Scratch images are allocated here. A transient is a fully overwritten
 // image supplied by a caller that also manages resizing and disposal.
-export function createPassPlan(resources, passes, { allocate } = {}) {
+export function createPassPlan(resources, passes, { allocate, outputs } = {}) {
   const table = new Map(), pool = [], bindings = Object.create(null);
   for (const [name, resource] of Object.entries(resources)) {
     const { format, size, usage, alpha, lifetime = 'external' } = resource;
@@ -11,12 +11,32 @@ export function createPassPlan(resources, passes, { allocate } = {}) {
     table.set(name, { resource, lifetime, first: Infinity, last: -1, written: false });
     bindings[name] = resource.target;
   }
-  const commands = passes.map(({ name, reads = [], writes = [], run }, index) => {
-    if (!name || typeof run !== 'function') throw new TypeError('Invalid pass at ' + index);
+  // With no declared sinks preserve legacy execution, including callbacks
+  // with implicit side effects. Validate even dead branches before pruning.
+  for (const [i, pass] of passes.entries()) {
+    if (!pass.name || typeof pass.run !== 'function') throw new TypeError('Invalid pass at ' + i);
+    const { reads = [], writes = [] } = pass;
+    for (const key of [...reads, ...writes]) {
+      if (!table.has(key)) throw Error(pass.name + ': unknown ' + key);
+      if (reads.includes(key) && writes.includes(key)) throw Error(pass.name + ': feedback on ' + key);
+    }
+  }
+  const needed = new Set(outputs);
+  for (const key of needed) if (!table.has(key)) throw Error('Unknown output: ' + key);
+  const live = [];
+  for (let i = passes.length - 1; i >= 0; i--) {
+    const pass = passes[i], { reads = [], writes = [] } = pass;
+    if (outputs && !pass.retain && !writes.some(key =>
+        needed.has(key) || table.get(key).lifetime === 'history')) continue;
+    for (const key of writes) needed.delete(key);
+    for (const key of reads) needed.add(key);
+    live.push(pass);
+  }
+  for (const key of needed) if (['transient','scratch'].includes(table.get(key).lifetime))
+    throw Error('uninitialized output: ' + key);
+  const commands = live.reverse().map(({ name, reads = [], writes = [], run }, index) => {
     for (const key of [...reads, ...writes]) {
       const entry = table.get(key);
-      if (!entry) throw new Error(name + ': unknown ' + key);
-      if (reads.includes(key) && writes.includes(key)) throw new Error(name + ': feedback on ' + key);
       if (reads.includes(key) && (entry.lifetime === 'scratch' || entry.lifetime === 'transient') && !entry.written)
         throw new Error(name + ': uninitialized ' + key);
       entry.first = Math.min(entry.first, index);
@@ -83,7 +103,10 @@ export function createPassPlan(resources, passes, { allocate } = {}) {
         const { target, ...spec } = resource;
         attachments[key] = { ...spec, lifetime, first, last };
       }
-      return { passes: commands.map(({ name, reads, writes }) => ({ name, reads, writes })),
+      const used = [...table].filter(([name, e]) => e.last >= 0 && bindings[name]);
+      const targets = new Set(used.map(([name]) => bindings[name]));
+      return { skipped: passes.length - commands.length, logicalTargets: used.length,
+        plannedTargets: targets.size, passes: commands.map(({ name, reads, writes }) => ({ name, reads, writes })),
         attachments, scratch: pool.length };
     },
     dispose

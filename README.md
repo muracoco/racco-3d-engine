@@ -1,4 +1,4 @@
-# Racco 3D Engine 2.2
+# Racco 3D Engine 2.3
 
 Use one Racco 3D Engine runtime per mounted site view or game. The runtime
 owns initialization, fixed updates when requested, and teardown. Enable only
@@ -126,7 +126,23 @@ async function startPhysics() {
 
 `enable` は戻り値に `dispose` がある場合に所有権を引き取る。生の Wasm API や独自の解除処理には `runtime.defer` を使う。スコープの解放は同期的で、Promise の完了は待たない。TSL の描画には WebGPURenderer が必要。従来の WebGLRenderer に切り替わった場合の制限は下の Quality and precompilation を参照。
 
-### 2.2 の最終出力と診断
+### 2.3 の描画と読み込み
+
+- `createPassPlan` に `outputs` を指定すると、出力に必要な処理と履歴への書き込みだけを残す。読み戻しなどの副作用には `retain: true` を指定する。指定を省けば従来の順序で全件実行する。`describe()` の `logicalTargets` と `plannedTargets` は計画上の数。実際の生成数は描画診断で確認する。
+- `/display` の `presentationRatio` で最後の描画先を決める。シーンと履歴には従来の内部解像度を渡す。写真とUIを除き、輪郭補正は `/webgpu/presentation` の `restoreDetail` で一度だけ行う。明部を既に圧縮している出力では `shoulder: false` も選べる。
+- `/precompile` の `preparePrograms(renderer, generation, layout, entries, options)` は描画先ごとに最初の表示、直後の演出、要求された任意演出の順で準備する。項目には `name`、`run`、`phase`（`visible`、`near`、`optional`）を指定する。任意演出の名前は `options.demand` に渡す。`generation` は所有者オブジェクト。描画先を交換したら `layout` を変更する。
+- `/mesh-detail` は制作時専用。初期化後、材質の領域ごとに `simplifyDetail` で境界と指定属性を保った遠景用インデックスを作る。元の形状と衝突判定は残す。`compactDetail` は属性が完全一致する頂点だけを共有する。
+- `/texture-stream` でUASTC＋Zstdの2D KTX2を分割する。配信前に `joinMipChain` で原本との一致を確認する。対象のURL直下に `levels.json` を置き、キーごとにファイル接頭辞 `base` と各バイト長 `low`、`high` を指定する。ファイル末尾は `.low.ktx2` と `.high.bin`。デバイスに対応したデコーダーを `createTextureStream` に渡す。破棄時は `dispose()`、通常の読み込み完了時は `drain()` を待ってからデコーダーを解放する。
+
+次の3機能は実機で負荷の低下を確認した場面に限り有効化する。
+
+| 機能 | 使用条件 |
+| --- | --- |
+| `/webgpu/local-lights` の `clustered` | 透視カメラを `update` の第3引数に渡す。少数灯は短いループ、区画上限を超えた場合は全候補を使う |
+| `/webgpu/depth-pyramid` の `createStaticOcclusion` | 静止した主視点の不透明な固定インスタンスだけを使う。カメラ・寸法・遮蔽物の変更時は再構築し、結果待ちは全件表示する |
+| `/fx/particular` の `createParticularBatch` | 加算合成専用の層で `batchable: true` の発生器を登録する。既存の更新後に `flush(ordered, camera)` を呼ぶ。ソフト深度、材質の変更、別視点は個別描画を保つ |
+
+### 最終出力と診断
 
 WebGPU の描画経路で `/webgpu/presentation` を読み込む。描画先のスコープで
 `createPresentation(T, N, renderer, frame)` を一度だけ作り、スコープの

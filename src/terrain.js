@@ -19,13 +19,17 @@ Object.freeze(terrainBudgets);
 
 // Compact one instance into at most two neighbouring screen-door intervals.
 // Reuse out across the loop. Low detail gets [start,split), high [split,end).
-export function projectedDetail(out, height, depth, focalPixels, thresholds, start = 0, end = 1) {
+export function projectedDetail(out, height, depth, focalPixels, thresholds, start = 0, end = 1, previous) {
   const pixels = height * focalPixels / Math.max(.1, depth - height * .3);
   let level = 0;
-  while (level < thresholds.length && pixels < thresholds[level] * .85) level++;
+  // Shift the cross-fade band slightly toward the old representation.
+  // Without per-instance state preserve the original projection exactly.
+  const bias = i => previous == null ? 1 : previous > i ? 1.04 : .96;
+  while (level < thresholds.length && pixels < thresholds[level] * .85 * bias(level)) level++;
   let split = start;
   if (level < thresholds.length) {
-    const lo = thresholds[level] * .85, hi = thresholds[level] * 1.15;
+    const boundary = thresholds[level] * bias(level);
+    const lo = boundary * .85, hi = boundary * 1.15;
     if (pixels < hi) {
       const t = (pixels - lo) / (hi - lo);
       split += (end - start) * (1 - t * t * (3 - 2 * t));

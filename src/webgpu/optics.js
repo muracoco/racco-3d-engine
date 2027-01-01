@@ -22,9 +22,24 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
   // Bilinear taps on alternating axes prefilter before each decimation.
   let previous = source;
   for (const [i, [target]] of levels.entries()) {
-    let c = mix(read(previous), cross(previous, 2 ** i, true), .65);
+    let c;
     if (i === 0) {
-      const guide = localLight ? luminance(resolved ? texture(source.texture, uv).rgb : c).max(0) : null;
+      // Same five fetches as the regular downsample. Reweight only the
+      // first footprint, before adding the separate emissive layer. Keep
+      // metering independent of the firefly filter and the bloom knee.
+      const center = read(previous);
+      let sum = center.mul(.35);
+      const weight = rgb => luminance(rgb).max(0).mul(.25).add(1).reciprocal();
+      let total = weight(center).mul(.35), filtered = center.mul(total);
+      for (const x of [-1, 1]) for (const y of [-1, 1]) {
+        const tap = read(previous, uv.add(vec2(x, y).div(size)));
+        const w = weight(tap).mul(.1625);
+        sum = sum.add(tap.mul(.1625));
+        total = total.add(w);
+        filtered = filtered.add(tap.mul(w));
+      }
+      c = mix(sum, filtered.div(total.max(1e-6)), .64);
+      const guide = localLight ? luminance(resolved ? texture(source.texture, uv).rgb : sum).max(0) : null;
       c = (resolved ? c : c.add(emissive)).clamp(0, 64);
       const sceneL = luminance(c);
       const l = exposure ? sceneL.mul(exposure) : sceneL;
@@ -32,7 +47,7 @@ export function hdrPyramid(N, { levels, source, emissive, size, threshold, pass,
       const knee = excess.add(.5).clamp().pow(2).mul(.5);
       c = c.mul(knee.max(excess).div(l.max(.001)));
       if (localLight) c = vec4(c, guideSource ? texture(guideSource, uv).a : guide.div(guide.add(1)));
-    }
+    } else c = mix(read(previous), cross(previous, 2 ** i, true), .65);
     if (localLight) pass(target, c, true);
     else pass(target, c);
     previous = target;

@@ -73,9 +73,9 @@ export function hdrHistory(N, {
     }`);
   const resolve = N.wgslFn(`
     fn resolveHistory(rgb:vec3f, past:vec3f, mean:vec3f, second:vec3f,
-                      low:vec3f, high:vec3f, trust:f32)->vec3f {
+                      low:vec3f, high:vec3f, trust:f32, motion:f32)->vec3f {
       if (trust<=0.) {return rgb;}
-      let radius = sqrt(max(second-mean*mean,vec3f(0.)))*1.15;
+      let radius = sqrt(max(second-mean*mean,vec3f(0.)))*mix(1.22,.82,motion);
       let lo = max(low,mean-radius);
       let hi = min(high,mean+radius);
       let mid = .5*(lo+hi);
@@ -84,7 +84,10 @@ export function hdrHistory(N, {
       let clipped = mid+offset/max(1.,max(max(extent.x,extent.y),extent.z));
       let now = compressHistory(rgb);
       let change = abs(now.x-past.x)/max(.12,max(now.x,past.x));
-      let stability = 1.-smoothstep(.08,.54,change);
+      // Stable subpixel edges fluctuate around their local average.
+      // Do not apply that tolerance to moving or newly exposed pixels.
+      let detail = smoothstep(.02,.24,high.x-low.x)*(1.-motion);
+      let stability = 1.-smoothstep(.08+.06*detail,.54+.08*detail-.16*motion,change);
       let fade = 1.-smoothstep(.84,.95,past.x);
       let value = mix(now,clipped,trust*stability*fade);
       let y = value.x;
@@ -96,8 +99,13 @@ export function hdrHistory(N, {
   return N.Fn(() => {
     const rgb = (catmull ? cubic(N, source, coord, size) : current).toVar();
     const hot = rgb.r.max(rgb.g).max(rgb.b).smoothstep(5, 12);
-    const reject = reactive.max(hot).clamp().toVar();
-    const limit = N.mix(.90, .78, speed.clamp());
+    const motion = speed.clamp().toVar();
+    // A nearer previous sample indicates a newly uncovered background.
+    // Use the magnitude here. Signed validity is checked by depthHistory.
+    const uncovered = expectedDepth.sub(previous.a.abs()).div(expectedDepth.max(1))
+      .smoothstep(.006, N.mix(.035, .016, motion));
+    const reject = reactive.max(hot).max(uncovered).clamp().toVar();
+    const limit = N.mix(.90, .70, motion);
     return depthHistory(N, {
       current: rgb, previous, expectedDepth, depth,
       weight: weight.clamp().mul(limit), reactive: reject,
@@ -114,7 +122,7 @@ export function hdrHistory(N, {
             squared = squared.add(q.mul(q));
           }
           result.assign(resolve(rgb, compress(past.mul(exposureRatio)), sum.div(offsets.length),
-            squared.div(offsets.length), low, high, trust));
+            squared.div(offsets.length), low, high, trust, motion));
         });
         return result;
       },

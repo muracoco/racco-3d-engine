@@ -64,6 +64,69 @@ export function createVariantManifest(renderer) {
   };
 }
 
+// Renderer state is mutable across compileAsync. Run one owner at a
+// time, coalesce shared submissions, and forget old layouts without
+// retaining course meshes. Optional work needs explicit demand.
+const preparations = new WeakMap();
+export function preparePrograms(renderer, generation, layout, entries, {
+  signal, current = () => true, demand = []
+} = {}) {
+  const device = renderer.backend?.device ?? renderer;
+  let queue = preparations.get(renderer);
+  if (!queue) {
+    queue = { tail: Promise.resolve() };
+    preparations.set(renderer,queue);
+  }
+  if (queue.device !== device) {
+    queue.device = device;
+    queue.generations = new WeakMap();
+  }
+  let record = queue.generations.get(generation);
+  if (!record || record.layout !== layout) {
+    record = { layout, ready:new Set(), pending:new Map() };
+    queue.generations.set(generation,record);
+  }
+  const check = () => {
+    signal?.throwIfAborted();
+    if (!current() || renderer.racco?.lost || (renderer.backend?.device ?? renderer) !== device ||
+        queue.generations.get(generation) !== record)
+      throw new DOMException("Stale program preparation", "AbortError");
+  };
+  const order = { visible:0, near:1, optional:2 };
+  const selected = entries.filter(item => item.phase !== "optional" || demand.includes(item.name));
+  selected.sort((a,b) => (order[a.phase] ?? 0) - (order[b.phase] ?? 0));
+  let prerequisite;
+  const pending = selected.map(({name,run,phase = "visible"}) => {
+    if (record.pending.has(name)) {
+      prerequisite = record.pending.get(name);
+      return prerequisite;
+    }
+    const previous = prerequisite;
+    const task = queue.tail.then(async () => {
+      // A failed allocation must not start its dependent compile.
+      if (previous) await previous;
+      check();
+      if (record.ready.has(name)) return {name,phase,reused:true,elapsedMs:0};
+      const start = performance.now();
+      const result = await run();
+      check();
+      record.ready.add(name);
+      return {name,phase,elapsedMs:performance.now()-start,result};
+    });
+    record.pending.set(name,task);
+    prerequisite = task;
+    queue.tail = task.then(() => record.pending.delete(name),() => record.pending.delete(name));
+    return task;
+  });
+  // Drain all borrows before allowing a caller to release any attachments.
+  return Promise.allSettled(pending).then(rows => {
+    check();
+    const failed = rows.find(row => row.status === "rejected");
+    if (failed) throw failed.reason;
+    return rows.map(row => row.value);
+  });
+}
+
 // Prime the screen (null) or a real offscreen layout without paying for a full-screen pass.
 // The callback must submit synchronously and must not explicitly clear.
 export function submitProbe(renderer, target, draw) {

@@ -8,11 +8,11 @@ export const browser = {
     'environment', 'geometry', 'immutable-blob', 'instance-updates', 'lifecycle',
     'mesh-library', 'mesh-query', 'occlusion', 'pixel-texture', 'precompile',
     'quality', 'readiness', 'renderer', 'resources', 'runtime', 'scene-pool',
-    'static-route', 'static-view', 'still-capture', 'temporal', 'terrain',
+    'static-route', 'static-view', 'still-capture', 'temporal', 'terrain', 'texture-stream',
     'timing', 'vfx', 'viewport', 'wasm', 'water', 'webgl', 'worker'
   ].map(name => 'src/' + name + '.js'),
   directories: ['src/fx', 'src/webgpu'],
-  authoring: ['src/webgpu/bake.js'],
+  authoring: ['src/mesh-detail.js', 'src/webgpu/bake.js'],
   // Bare imports resolve inside this package, never from the host's Three.
   packages: { three: 'three', meshoptimizer: 'meshoptimizer' },
   imports: {

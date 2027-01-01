@@ -37,8 +37,8 @@ export async function captureStill({
     minFilter: THREE.NearestFilter,
     magFilter: THREE.NearestFilter
   });
-  const sum = makeTarget(THREE.HalfFloatType),
-    result = makeTarget(THREE.UnsignedByteType);
+  const sum = makeTarget(THREE.HalfFloatType);
+  let result;
   const blend = new THREE.ShaderMaterial({
     uniforms: {
       source: {
@@ -66,18 +66,23 @@ export async function captureStill({
   }
   window.addEventListener('keydown', cancel, true);
   try {
-    for (const target of [sum, result]) {
+    function check() {
+      if (canceled || signal?.aborted || document.hidden || native?.lost || gl?.isContextLost())
+        throw new DOMException('撮影を中断しました', 'AbortError');
+    }
+    function bind(target) {
       renderer.setRenderTarget(target);
       if (gl && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('4K framebuffer unavailable');
     }
-    renderer.setRenderTarget(sum);
+    check();
+    bind(sum);
     renderer.setClearColor(0, 0);
     renderer.clear();
     renderer.setRenderTarget(originalTarget);
     renderer.setClearColor(clear, alpha);
     await prepare(w, h);
     for (let i = 0; i < 32; i++) {
-      if (canceled || signal?.aborted || document.hidden || native?.lost || gl?.isContextLost()) throw new DOMException('撮影を中断しました', 'AbortError');
+      check();
       camera.projectionMatrix.copy(projection);
       camera.projectionMatrix.elements[8] += (halton(i + 1, 2) - .5) * 2 / w;
       camera.projectionMatrix.elements[9] += (halton(i + 1, 3) - .5) * 2 / h;
@@ -99,18 +104,36 @@ export async function captureStill({
     }
     camera.projectionMatrix.copy(projection);
     camera.projectionMatrixInverse.copy(inverse);
+    check();
+    result = makeTarget(THREE.UnsignedByteType);
+    if (gl) {
+      const prior = renderer.getRenderTarget();
+      bind(result);
+      renderer.setRenderTarget(prior);
+    }
     present(sum.texture, result);
-    const pixels = new Uint8Array(w * h * 4);
-    if (native) await native.readPixels(result, 0, 0, w, h, pixels);
-    else renderer.readRenderTargetPixels(result, 0, 0, w, h, pixels);
-    if (native?.lost || (gl && (gl.isContextLost() || gl.getError() !== gl.NO_ERROR))) throw new Error('4K readback failed');
+    check();
     const output = document.createElement('canvas');
     output.width = w;
     output.height = h;
-    const ctx = output.getContext('2d'),
-      data = ctx.createImageData(w, h),
-      row = w * 4;
-    for (let y = 0; y < h; y++) data.data.set(pixels.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
+    const ctx = output.getContext('2d'), data = ctx.createImageData(w, h);
+    const pixels = new Uint8Array(data.data.buffer, data.data.byteOffset, data.data.byteLength);
+    // Native texture rows already have the order of an ImageData. Older
+    // readers and GL return bottom first. Swap in place with one line.
+    if (native?.readTopDown) await native.readTopDown(result, pixels);
+    else {
+      if (native) await native.readPixels(result, 0, 0, w, h, pixels);
+      else renderer.readRenderTargetPixels(result, 0, 0, w, h, pixels);
+      const row = w * 4, temp = new Uint8Array(row);
+      for (let y = 0; y < Math.floor(h / 2); y++) {
+        const a = y * row, b = (h - 1 - y) * row;
+        temp.set(pixels.subarray(a, a + row));
+        pixels.copyWithin(a, b, b + row);
+        pixels.set(temp, b);
+      }
+    }
+    check();
+    if (gl && gl.getError() !== gl.NO_ERROR) throw new Error('4K readback failed');
     ctx.putImageData(data, 0, 0);
     return output;
   } finally {
@@ -119,16 +142,22 @@ export async function captureStill({
     camera.projectionMatrixInverse.copy(inverse);
     renderer.autoClear = autoClear;
     try {
-      if (!native?.lost) restore();
+      // Always clear application capture state, even if the GPU vanished.
+      restore({ lost: !!(native?.lost || gl?.isContextLost()) });
     } finally {
-      renderer.setRenderTarget(originalTarget);
-      renderer.setClearColor(clear, alpha);
-      renderer.setViewport(viewport);
-      renderer.setScissor(scissor);
-      renderer.setScissorTest(scissorTest);
-      sum.dispose();
-      result.dispose();
-      blend.dispose();
+      try {
+        if (!native?.lost && !gl?.isContextLost()) {
+          renderer.setRenderTarget(originalTarget);
+          renderer.setClearColor(clear, alpha);
+          renderer.setViewport(viewport);
+          renderer.setScissor(scissor);
+          renderer.setScissorTest(scissorTest);
+        }
+      } finally {
+        sum.dispose();
+        result?.dispose();
+        blend.dispose();
+      }
     }
   }
 };

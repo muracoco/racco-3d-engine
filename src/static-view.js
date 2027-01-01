@@ -35,10 +35,10 @@ export function createStaticView(T, source, { cells, bounds, cellSize }, { cache
 
   // clip is projection * view * world after any capture crop. pixelScale
   // includes projection, capture height and object scale for small mirrors.
-  function select(frustum, clip, camera, world, pixelScale = null) {
+  function select(frustum, clip, camera, world, pixelScale = null, occluded = null) {
     if (disposed) throw new Error("Disposed static view");
     packet.material = source.material;
-    if (saved && pixelScale === null && convention === camera.coordinateSystem &&
+    if (!occluded && saved && pixelScale === null && convention === camera.coordinateSystem &&
         reversed === camera.reversedDepth && projection.equals(clip)) return packet.count;
     saved = false;
     let first = -1, endChanged = 0, count = 0;
@@ -47,7 +47,7 @@ export function createStaticView(T, source, { cells, bounds, cellSize }, { cache
       const end = Math.min(bounds.length, (j + 1) * cellSize);
       for (let i = j * cellSize; i < end; i++) {
         const box = bounds[i];
-        if (!frustum.intersectsBox(box)) continue;
+        if (!frustum.intersectsBox(box) || occluded?.(box)) continue;
         if (pixelScale !== null) {
           box.getCenter(center).applyMatrix4(world);
           if (box.getSize(extent).lengthSq() * pixelScale * pixelScale < 1.69 * camera.position.distanceToSquared(center)) continue;
@@ -67,7 +67,7 @@ export function createStaticView(T, source, { cells, bounds, cellSize }, { cache
       markAttributeRange(packet.instanceMatrix, first, endChanged - first);
       if (packet.instanceColor) markAttributeRange(packet.instanceColor, first, endChanged - first);
     }
-    if (projection && pixelScale === null) {
+    if (!occluded && projection && pixelScale === null) {
       projection.copy(clip);
       convention = camera.coordinateSystem;
       reversed = camera.reversedDepth;
